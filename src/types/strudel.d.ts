@@ -1,11 +1,44 @@
-declare module "@strudel/web" {
-  export function initStrudel(options?: {
-    prebake?: () => Promise<void>;
-  }): Promise<unknown>;
+declare module "@strudel/core" {
+  export function evalScope(...modules: unknown[]): Promise<void>;
+  export function setTime(fn: () => number): void;
+  export function setClockTime(fn: () => number): void;
+}
+
+declare module "@strudel/mini" {
+  export function miniAllStrings(): void;
+}
+
+declare module "@strudel/tonal" {
+  const tonal: Record<string, unknown>;
+  export default tonal;
+}
+
+declare module "@strudel/transpiler" {
+  export function transpiler(code: string, options?: unknown): unknown;
+}
+
+declare module "@strudel/webaudio" {
+  export interface StrudelRepl {
+    scheduler: {
+      now: () => number;
+      getTime: () => number;
+      start: () => void;
+      stop: () => void;
+      started?: boolean;
+    };
+    evaluate: (code: string, autoplay?: boolean) => Promise<unknown>;
+    stop: () => void;
+  }
+
+  export function webaudioRepl(options?: {
+    defaultOutput?: unknown;
+    transpiler?: unknown;
+    getTime?: () => number;
+    onEvalError?: (err: unknown) => void;
+  }): StrudelRepl;
+  export const webaudioOutput: unknown;
   export function initAudio(): Promise<void>;
   export function registerSynthSounds(): Promise<void>;
-  export function evaluate(code: string, autoplay?: boolean): Promise<unknown>;
-  export function hush(): void;
   export function samples(url: string): Promise<unknown>;
   export function getAudioContext(): AudioContext;
 }
