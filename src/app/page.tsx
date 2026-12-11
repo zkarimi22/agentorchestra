@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MusicianAgent, createQuickStartOrchestra } from "@/lib/orchestra";
 import { strudelEngine } from "@/lib/strudelEngine";
 import { LandingScreen } from "@/components/LandingScreen";
@@ -14,6 +14,11 @@ export default function Home() {
   const [stageMusicians, setStageMusicians] = useState<MusicianAgent[]>(() =>
     createQuickStartOrchestra()
   );
+
+  // Pre-warm Strudel modules, synths, soundfonts & samples before user clicks Quick Start
+  useEffect(() => {
+    void strudelEngine.init();
+  }, []);
 
   if (view === "stage") {
     return (

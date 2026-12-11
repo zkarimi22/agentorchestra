@@ -48,9 +48,8 @@ class StrudelOrchestraEngine {
       // Register built-in WebAudio synths (sawtooth, triangle, sine, square) immediately
       await webaudio.registerSynthSounds();
 
-      // Create the WebAudio REPL with explicit error capture
+      // Create the WebAudio REPL (webaudioRepl wires onSchedule: webaudioOutput automatically)
       const repl = webaudio.webaudioRepl({
-        defaultOutput: webaudio.webaudioOutput,
         transpiler: transpilerMod.transpiler,
         onEvalError: (err: unknown) => {
           console.error("[Strudel eval error]", err);

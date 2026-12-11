@@ -31,7 +31,7 @@ declare module "@strudel/webaudio" {
   }
 
   export function webaudioRepl(options?: {
-    defaultOutput?: unknown;
+    onSchedule?: unknown;
     transpiler?: unknown;
     getTime?: () => number;
     onEvalError?: (err: unknown) => void;
