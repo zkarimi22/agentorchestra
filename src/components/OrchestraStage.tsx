@@ -8,6 +8,8 @@ import {
   Clock,
   Keyboard,
   Loader2,
+  Lock,
+  MicOff,
   Pause,
   Play,
   Plus,
@@ -47,6 +49,8 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   lang: string;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -75,23 +79,33 @@ export function OrchestraStage({
     "prompting"
   );
 
-  // Voice conducting & volume ducking
-  const [isListening, setIsListening] = useState(false);
+  // Voice conducting (locked-ON / red-OFF toggle) & dynamic volume ducking
+  const [micLockedOn, setMicLockedOn] = useState(false);
+  const [micExplicitlyMuted, setMicExplicitlyMuted] = useState(false);
+  const [isActivelySpeaking, setIsActivelySpeaking] = useState(false);
   const [isProcessingCue, setIsProcessingCue] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState("");
   const [conductorMessage, setConductorMessage] = useState<string>(
-    "Tap the wave above your cam to conduct by voice."
+    "Tap the wave above your cam once to lock voice conducting on."
   );
   const [showTextCue, setShowTextCue] = useState(false);
   const [textCue, setTextCue] = useState("");
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const finalTranscriptRef = useRef("");
+  const micLockedOnRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
+  const lastSubmittedRef = useRef<{ text: string; at: number }>({
+    text: "",
+    at: 0,
+  });
 
   // Inspect / edit single musician Strudel code modal
   const [inspectedAgentId, setInspectedAgentId] = useState<string | null>(null);
   const [draftCode, setDraftCode] = useState("");
 
-  const isDucked = isListening || showTextCue;
+  // Duck volume dynamically while speaking (or typing a cue), so locked-ON mic doesn't permanently quiet the music
+  const isDucked =
+    (micLockedOn && (isActivelySpeaking || interimTranscript.length > 0)) ||
+    showTextCue;
 
   const musiciansRef = useRef(musicians);
   useEffect(() => {
@@ -232,8 +246,8 @@ export function OrchestraStage({
         case "activate":
           return prev.map((m) =>
             m.id === action.targetAgentId
-              ? { ...m, active: true, muted: false }
-              : m
+              ? { ...m, active: true, muted: false, solo: false }
+              : { ...m, solo: false }
           );
         case "update_code":
           if (!action.strudelCode) return prev;
@@ -243,10 +257,11 @@ export function OrchestraStage({
                   ...m,
                   active: true,
                   muted: false,
+                  solo: false,
                   strudelCode: action.strudelCode!,
                   lastInstruction: action.description,
                 }
-              : m
+              : { ...m, solo: false }
           );
         case "add_agent": {
           if (!action.newAgent) return prev;
@@ -271,7 +286,7 @@ export function OrchestraStage({
             accentColor: action.newAgent.accentColor || "#E5C07B",
             lastInstruction: action.description,
           };
-          return [...prev, added];
+          return [...prev.map((m) => ({ ...m, solo: false })), added];
         }
         default:
           return prev;
@@ -406,16 +421,29 @@ export function OrchestraStage({
     [applyAction]
   );
 
-  // 6. Wave icon click -> duck audio & start/stop voice dictation
-  const toggleVoiceConducting = useCallback(() => {
-    strudelEngine.unlockAudio();
-
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      return;
+  // 6. Wave icon click -> Locked-ON continuous conducting / RED muted-OFF toggle
+  const stopRecognitionEngine = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
     }
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onend = null;
+      rec.onerror = null;
+      rec.onresult = null;
+      try {
+        rec.stop();
+      } catch {
+        // ignore if already stopped
+      }
+    }
+    setIsActivelySpeaking(false);
+    setInterimTranscript("");
+  }, []);
 
+  const startContinuousRecognition = useCallback(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -423,20 +451,29 @@ export function OrchestraStage({
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
 
     if (!SpeechRec) {
+      micLockedOnRef.current = false;
+      setMicLockedOn(false);
       setShowTextCue(true);
       setConductorMessage(
-        "Voice recognition isn't available in this browser — type your cue below (audio ducked)."
+        "Voice recognition isn't available in this browser — type your cue below."
       );
       return;
     }
 
+    stopRecognitionEngine();
+
     const recognition = new SpeechRec();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = "en-US";
 
-    finalTranscriptRef.current = "";
-    setInterimTranscript("");
+    recognition.onspeechstart = () => {
+      setIsActivelySpeaking(true);
+    };
+
+    recognition.onspeechend = () => {
+      setIsActivelySpeaking(false);
+    };
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
       let interim = "";
@@ -444,47 +481,104 @@ export function OrchestraStage({
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         if (res.isFinal) {
-          finalChunk += res[0].transcript;
+          finalChunk += ` ${res[0].transcript}`;
         } else {
-          interim += res[0].transcript;
+          interim += ` ${res[0].transcript}`;
         }
       }
-      if (finalChunk) {
-        finalTranscriptRef.current = `${finalTranscriptRef.current} ${finalChunk}`.trim();
+
+      const trimmedInterim = interim.trim();
+      setInterimTranscript(trimmedInterim);
+      setIsActivelySpeaking(trimmedInterim.length > 0);
+
+      const spoken = finalChunk.trim();
+      if (spoken) {
+        setInterimTranscript("");
+        setIsActivelySpeaking(false);
+
+        const now = Date.now();
+        const prev = lastSubmittedRef.current;
+        if (
+          spoken.toLowerCase() !== prev.text.toLowerCase() ||
+          now - prev.at > 1500
+        ) {
+          lastSubmittedRef.current = { text: spoken, at: now };
+          void submitConductorInstruction(spoken);
+        }
       }
-      setInterimTranscript(
-        `${finalTranscriptRef.current} ${interim}`.trim()
-      );
     };
 
     recognition.onerror = (e) => {
-      setIsListening(false);
-      if (e.error === "not-allowed") {
+      if (
+        e.error === "not-allowed" ||
+        e.error === "service-not-allowed" ||
+        e.error === "audio-capture"
+      ) {
+        micLockedOnRef.current = false;
+        setMicLockedOn(false);
+        setMicExplicitlyMuted(true);
+        stopRecognitionEngine();
         setConductorMessage(
-          "Microphone permission denied. Tap the keyboard icon to type cues."
+          "Microphone blocked. Tap the keyboard icon to type cues or allow mic access."
         );
       }
     };
 
     recognition.onend = () => {
-      setIsListening(false);
-      const spoken = finalTranscriptRef.current.trim();
+      setIsActivelySpeaking(false);
       setInterimTranscript("");
-      if (spoken) {
-        submitConductorInstruction(spoken);
+      // Keep mic locked ON across browser idle timeouts until user taps to mute
+      if (micLockedOnRef.current) {
+        restartTimerRef.current = window.setTimeout(() => {
+          if (micLockedOnRef.current) {
+            startContinuousRecognition();
+          }
+        }, 250);
       }
     };
 
     recognitionRef.current = recognition;
-    setIsListening(true);
-    setShowTextCue(false);
-    setConductorMessage("Listening... audio lowered. Speak your cue.");
     try {
       recognition.start();
     } catch {
-      setIsListening(false);
+      if (micLockedOnRef.current) {
+        restartTimerRef.current = window.setTimeout(() => {
+          if (micLockedOnRef.current) startContinuousRecognition();
+        }, 400);
+      }
     }
-  }, [isListening, submitConductorInstruction]);
+  }, [stopRecognitionEngine, submitConductorInstruction]);
+
+  useEffect(() => {
+    return () => {
+      micLockedOnRef.current = false;
+      stopRecognitionEngine();
+    };
+  }, [stopRecognitionEngine]);
+
+  const toggleVoiceConducting = useCallback(() => {
+    void strudelEngine.unlockAudio();
+
+    if (micLockedOnRef.current) {
+      // Turn OFF -> RED muted state
+      micLockedOnRef.current = false;
+      setMicLockedOn(false);
+      setMicExplicitlyMuted(true);
+      stopRecognitionEngine();
+      setConductorMessage("Mic muted. Tap the wave button to lock conducting back on.");
+      return;
+    }
+
+    // Lock ON -> stays continuously armed until pressed again
+    micLockedOnRef.current = true;
+    setMicLockedOn(true);
+    setMicExplicitlyMuted(false);
+    setShowTextCue(false);
+    setConductorMessage(
+      "Voice conducting locked ON — speak anytime. Tap again to mute."
+    );
+    startContinuousRecognition();
+  }, [startContinuousRecognition, stopRecognitionEngine]);
 
   // Card tap toggle (also ensures WebAudio is unlocked on gesture)
   const handleToggleMusician = useCallback((id: string) => {
@@ -717,25 +811,38 @@ export function OrchestraStage({
             <button
               type="button"
               onClick={toggleVoiceConducting}
-              disabled={isProcessingCue}
-              aria-label="Dictate conducting instruction"
-              title="Click to lower volume and speak a conducting instruction"
-              className={`group relative inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-3.5 rounded-full border transition-all duration-200 cursor-pointer ${
-                isListening
-                  ? "bg-amber-300/20 border-amber-300 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.35)] scale-105"
-                  : "bg-zinc-900/90 border-white/15 text-zinc-200 hover:border-white/35 hover:bg-zinc-800/90"
+              aria-label={
+                micLockedOn
+                  ? "Mute conducting microphone"
+                  : "Lock on voice conducting"
+              }
+              title={
+                micLockedOn
+                  ? "Locked ON — tap to mute mic"
+                  : "Tap to lock voice conducting ON"
+              }
+              className={`group relative inline-flex items-center justify-center gap-1.5 h-9 sm:h-10 px-3.5 rounded-full border transition-all duration-200 cursor-pointer ${
+                micLockedOn
+                  ? "bg-emerald-400/15 border-emerald-400/70 text-emerald-200 shadow-[0_0_26px_rgba(52,211,153,0.28)]"
+                  : micExplicitlyMuted
+                    ? "bg-rose-500/20 border-rose-500/75 text-rose-300 shadow-[0_0_20px_rgba(244,63,94,0.22)] hover:bg-rose-500/30"
+                    : "bg-zinc-900/90 border-white/15 text-zinc-200 hover:border-white/35 hover:bg-zinc-800/90"
               }`}
             >
               {isProcessingCue ? (
                 <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
+              ) : micExplicitlyMuted && !micLockedOn ? (
+                <MicOff className="w-3.5 h-3.5 text-rose-400" />
               ) : (
                 <div className="flex items-center gap-[3px] h-4">
                   {[0.45, 0.9, 0.65, 1, 0.6, 0.85, 0.4].map((h, idx) => (
                     <span
                       key={idx}
                       className={`w-[2.5px] rounded-full transition-colors ${
-                        isListening
-                          ? "bg-amber-300 animate-wave-bar"
+                        micLockedOn
+                          ? isActivelySpeaking
+                            ? "bg-amber-300 animate-wave-bar"
+                            : "bg-emerald-300 animate-wave-bar"
                           : "bg-zinc-300 group-hover:bg-white"
                       }`}
                       style={{
@@ -746,12 +853,23 @@ export function OrchestraStage({
                   ))}
                 </div>
               )}
-              <span className="ml-1.5 text-[11px] font-medium tracking-wide uppercase">
-                {isListening
-                  ? "Listening"
-                  : isProcessingCue
-                    ? "Syncing"
-                    : "Conduct"}
+              <span className="text-[11px] font-medium tracking-wide uppercase inline-flex items-center gap-1">
+                {micLockedOn ? (
+                  <>
+                    <Lock className="w-2.5 h-2.5" />
+                    <span>
+                      {isProcessingCue
+                        ? "Syncing"
+                        : isActivelySpeaking
+                          ? "Hearing"
+                          : "Mic On"}
+                    </span>
+                  </>
+                ) : micExplicitlyMuted ? (
+                  <span>Mic Off</span>
+                ) : (
+                  <span>Conduct</span>
+                )}
               </span>
             </button>
 
@@ -784,9 +902,13 @@ export function OrchestraStage({
         <div className="relative z-20">
           <div
             className={`relative w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 rounded-[26px] sm:rounded-[32px] overflow-hidden border-2 transition-all duration-300 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.65)] ${
-              isListening
-                ? "border-amber-300 shadow-[0_0_38px_rgba(251,191,36,0.3)]"
-                : "border-white/20"
+              micLockedOn
+                ? isActivelySpeaking
+                  ? "border-amber-300 shadow-[0_0_38px_rgba(251,191,36,0.35)]"
+                  : "border-emerald-400/70 shadow-[0_0_28px_rgba(52,211,153,0.22)]"
+                : micExplicitlyMuted
+                  ? "border-rose-500/50"
+                  : "border-white/20"
             }`}
           >
             {camState === "live" ? (

@@ -145,7 +145,9 @@ function localFallbackParse(
   }
 
   if (
-    /(?:start|bring\s+in|enable|unmute|play|wake|cue|turn\s+on)/i.test(lower) &&
+    /(?:include|start|bring\s+in|enable|unmute|play|wake|cue|turn\s+on|layer|join)/i.test(
+      lower
+    ) &&
     target
   ) {
     actions.push({
@@ -153,20 +155,38 @@ function localFallbackParse(
       triggerSecond,
       targetAgentId: target.id,
       targetAgentName: target.modelName,
-      description: `Bring in ${target.modelName} (${target.instrument}) at ${triggerSecond}s`,
+      description: `Include ${target.modelName} (${target.instrument}) at ${triggerSecond}s`,
     });
     return {
       reply:
         triggerSecond > currentSecond
-          ? `Queued ${target.modelName} (${target.instrument}) at ${triggerSecond}s.`
-          : `Bringing in ${target.modelName} on ${target.instrument}.`,
+          ? `Queued ${target.modelName} (${target.instrument}) to join at ${triggerSecond}s.`
+          : `Added ${target.modelName} (${target.instrument}) into the mix.`,
       actions,
       orchestratorModel,
       mode: "local-fallback",
     };
   }
 
-  if (/(?:add|new|invite)/i.test(lower)) {
+  if (/(?:add|new|invite|include)/i.test(lower)) {
+    if (target) {
+      actions.push({
+        type: "activate",
+        triggerSecond,
+        targetAgentId: target.id,
+        targetAgentName: target.modelName,
+        description: `Include ${target.modelName} (${target.instrument}) at ${triggerSecond}s`,
+      });
+      return {
+        reply:
+          triggerSecond > currentSecond
+            ? `Queued ${target.modelName} (${target.instrument}) to join at ${triggerSecond}s.`
+            : `Added ${target.modelName} (${target.instrument}) into the mix.`,
+        actions,
+        orchestratorModel,
+        mode: "local-fallback",
+      };
+    }
     const matchedModel =
       MODEL_CATALOG.find(
         (m) =>
@@ -319,7 +339,11 @@ Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
 }
 
 ORCHESTRATION & STRUDEL RULES:
-- Use each musician's description and instrument to match intent even when the user doesn't name the model directly (e.g. "bring in the melody" -> Sonnet 5.5 SAWTOOTH, "drop the beat" -> GPT-6 Luna DRUMS, "add warm pads" -> Gemini 3 Pro TRIANGLE).
+- CRITICAL — DO NOT SOLO BY DEFAULT: NEVER use action type "solo" unless the user EXPLICITLY asks for a solo (e.g. says "solo", "only", "by itself", "just <name>", or "everyone else quiet").
+- When the user says "include <instrument>", "add <instrument>", "bring in <instrument>", "turn on <instrument>", "layer in <instrument>", or "start <instrument>":
+  - If a musician with that instrument or model is ALREADY on stage (just inactive or muted), emit action type "activate" (NOT "solo"!) so it joins the existing playing instruments in the track list.
+  - If no musician on stage has that instrument/model yet, emit action type "add_agent" (NOT "solo"!) so a new musician joins the orchestra alongside the currently playing tracks.
+- Use each musician's description and instrument to match intent even when the user doesn't name the model directly (e.g. "bring in the melody" -> Sonnet 5.5 SAWTOOTH, "include drums" -> GPT-6 Luna DRUMS, "add warm pads" -> Gemini 3 Pro TRIANGLE).
 - Use valid Strudel JS functions: note("..."), s("..."), .sound("sawtooth"|"triangle"|"sine"|"square"|"gm_violin"|"gm_viola"|"gm_cello"|"gm_string_ensemble_2"|"gm_acoustic_grand_piano"|"gm_orchestral_harp"|"gm_flute"|"gm_trumpet"|"gm_french_horn"), .slow(n), .fast(n), .lpf(n), .room(n), .delay(n), .gain(n).
 - For drums use s("bd ~ sd ~ hh*4").gain(0.9).room(0.4).
 - NEVER wrap individual strudelCode in stack(...) or .play() — the engine stacks them automatically.
@@ -368,9 +392,27 @@ ORCHESTRATION & STRUDEL RULES:
       actions?: ConductAction[];
     };
 
+    const userAskedForSolo =
+      /\b(solo|only|alone|by itself|everyone else|quiet|silence everyone)\b/i.test(
+        transcript
+      );
+
+    const normalizedActions: ConductAction[] = (
+      Array.isArray(parsed.actions) ? parsed.actions : []
+    ).map((action) => {
+      if (action.type === "solo" && !userAskedForSolo) {
+        return {
+          ...action,
+          type: "activate",
+          description: action.description.replace(/\bSOLO\b/gi, "JOIN"),
+        };
+      }
+      return action;
+    });
+
     return NextResponse.json({
       reply: parsed.reply || "Cue orchestrated.",
-      actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+      actions: normalizedActions,
       orchestratorModel,
       mode: "openrouter",
     } satisfies ConductResponse);
