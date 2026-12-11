@@ -22,7 +22,8 @@ export type ScheduledEventType =
   | "unmute"
   | "activate"
   | "update_code"
-  | "add_agent";
+  | "add_agent"
+  | "set_bpm";
 
 export interface ScheduledEvent {
   id: string;
@@ -32,9 +33,25 @@ export interface ScheduledEvent {
   targetAgentName?: string;
   description: string;
   strudelCode?: string;
+  bpm?: number;
   newAgent?: MusicianAgent;
   executed: boolean;
 }
+
+export const DEFAULT_BPM = 120;
+
+export const CONDUCTOR_SHEET = {
+  timeSignature: "4/4 (1 Strudel cycle = 1 four-beat bar)",
+  key: "C minor (c, d, eb, f, g, ab, bb)",
+  phraseLength: "2 bars (.slow(2))",
+  chordProgression:
+    "Bar 1: Cm (c, eb, g) | Bar 2: Ab -> G/Fm turnaround (ab, c, eb -> f, eb, d)",
+  gridRules: [
+    "Master tempo is enforced globally via setcpm(bpm/4) — NEVER put setcpm/setcps inside an individual instrument.",
+    "Melodic, pad, and string layers MUST align to the 2-bar phrase using 4, 8, or 16 evenly spaced steps with .slow(2).",
+    "Drum and percussion layers MUST align to a 1-bar (4-beat) grid using 4, 8, or 16 steps (no .slow(2)) so downbeats land on beat 1 and snares on 2/4 or 3.",
+  ],
+};
 
 export interface ModelCatalogItem {
   modelName: string;
@@ -373,7 +390,8 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
 
 export function buildStackCode(
   musicians: MusicianAgent[],
-  ducked: boolean
+  ducked: boolean,
+  bpm: number = DEFAULT_BPM
 ): string | null {
   const anySolo = musicians.some((m) => m.solo && m.active);
   const audible = musicians.filter((m) => {
@@ -384,11 +402,11 @@ export function buildStackCode(
 
   if (audible.length === 0) return null;
 
+  const clampedBpm = Math.min(200, Math.max(50, Math.round(bpm)));
   const layers = audible.map((m) => m.strudelCode.trim()).join(",\n");
   const baseStack = `stack(\n${layers}\n)`;
+  const finalPattern = ducked ? `${baseStack}.gain(0.18)` : baseStack;
 
-  if (ducked) {
-    return `${baseStack}.gain(0.18)`;
-  }
-  return baseStack;
+  // Silent master BPM grid (4 beats per cycle) — every musician locks to this exact clock
+  return `setcpm(${clampedBpm}/4)\n${finalPattern}`;
 }

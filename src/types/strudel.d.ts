@@ -24,7 +24,9 @@ declare module "@strudel/webaudio" {
       getTime: () => number;
       start: () => void;
       stop: () => void;
+      setCps?: (cps: number) => void;
       started?: boolean;
+      cps?: number;
     };
     evaluate: (code: string, autoplay?: boolean) => Promise<unknown>;
     stop: () => void;

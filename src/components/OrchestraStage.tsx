@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   MicOff,
+  Minus,
   Pause,
   Play,
   Plus,
@@ -20,7 +21,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { MusicianAgent, ScheduledEvent } from "@/lib/orchestra";
+import { DEFAULT_BPM, MusicianAgent, ScheduledEvent } from "@/lib/orchestra";
 import { strudelEngine } from "@/lib/strudelEngine";
 import type { ConductAction } from "@/app/api/conduct/route";
 import { MusicianCard } from "./MusicianCard";
@@ -68,8 +69,10 @@ export function OrchestraStage({
   >("loading");
   const [audioError, setAudioError] = useState<string | null>(null);
 
-  // Second-based timeclock (XX format: 0, 1, 2, ..., 320)
+  // Second-based timeclock (XX format: 0, 1, 2, ..., 320) & Silent Master BPM
   const [seconds, setSeconds] = useState(0);
+  const [bpm, setBpm] = useState(DEFAULT_BPM);
+  const [activeBeat, setActiveBeat] = useState<number>(-1);
   const [schedule, setSchedule] = useState<ScheduledEvent[]>([]);
 
   // Webcam state
@@ -117,6 +120,27 @@ export function OrchestraStage({
     secondsRef.current = seconds;
   }, [seconds]);
 
+  const bpmRef = useRef(bpm);
+  useEffect(() => {
+    bpmRef.current = bpm;
+  }, [bpm]);
+
+  // Silent visual 4-beat conductor pulse locked to Strudel's live scheduler clock
+  useEffect(() => {
+    if (!isPlaying) {
+      setActiveBeat(-1);
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      const pos = strudelEngine.getBeatPosition();
+      setActiveBeat(pos ? pos.beat : -1);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
   // 1. Prompt & start user webcam on mount
   const startCamera = useCallback(async () => {
     if (
@@ -160,7 +184,7 @@ export function OrchestraStage({
     }
   }, [camState]);
 
-  // 2. Sync Strudel audio engine whenever musicians, playing, or ducked changes
+  // 2. Sync Strudel audio engine whenever musicians, playing, bpm, or ducked changes
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -168,6 +192,7 @@ export function OrchestraStage({
         const result = await strudelEngine.sync(musicians, {
           playing: isPlaying,
           ducked: isDucked,
+          bpm,
         });
         if (!cancelled) {
           if (result.error) {
@@ -193,7 +218,7 @@ export function OrchestraStage({
     return () => {
       cancelled = true;
     };
-  }, [musicians, isPlaying, isDucked]);
+  }, [musicians, isPlaying, isDucked, bpm]);
 
   // Stop Strudel on unmount
   useEffect(() => {
@@ -207,6 +232,7 @@ export function OrchestraStage({
     const res = await strudelEngine.sync(musiciansRef.current, {
       playing: true,
       ducked: isDucked,
+      bpm: bpmRef.current,
       force: true,
     });
     setIsPlaying(true);
@@ -221,6 +247,12 @@ export function OrchestraStage({
 
   // 3. Apply a single conducting action to orchestra state
   const applyAction = useCallback((action: ConductAction) => {
+    if (action.type === "set_bpm" && typeof action.bpm === "number") {
+      const clamped = Math.min(200, Math.max(50, Math.round(action.bpm)));
+      setBpm(clamped);
+      return;
+    }
+
     setMusicians((prev) => {
       switch (action.type) {
         case "solo":
@@ -316,6 +348,7 @@ export function OrchestraStage({
         targetAgentId: ev.targetAgentId,
         targetAgentName: ev.targetAgentName,
         strudelCode: ev.strudelCode,
+        bpm: ev.bpm,
         newAgent: ev.newAgent
           ? {
               modelName: ev.newAgent.modelName,
@@ -359,6 +392,7 @@ export function OrchestraStage({
           body: JSON.stringify({
             transcript: cleaned,
             currentSecond: secondsRef.current,
+            bpm: bpmRef.current,
             musicians: musiciansRef.current,
           }),
         });
@@ -390,6 +424,7 @@ export function OrchestraStage({
               targetAgentName: action.targetAgentName,
               description: action.description,
               strudelCode: action.strudelCode,
+              bpm: action.bpm,
               newAgent: action.newAgent
                 ? {
                     id: `pending-${Date.now()}`,
@@ -773,8 +808,51 @@ export function OrchestraStage({
           </button>
         </div>
 
-        {/* TOP-RIGHT TIME CLOCK (seconds format: XX sec) */}
+        {/* TOP-RIGHT: SILENT MASTER BPM + TIME CLOCK (seconds format) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Silent Master BPM pill with visual-only 4-beat conductor pulse */}
+          <div
+            className="inline-flex items-center gap-1 sm:gap-1.5 rounded-2xl border border-white/10 bg-zinc-900/90 backdrop-blur px-2 sm:px-2.5 py-1.5"
+            title="Silent master BPM grid — every Strudel instrument locks to this exact tempo (no clicking)"
+          >
+            <button
+              type="button"
+              onClick={() => setBpm((b) => Math.max(60, b - 5))}
+              className="p-0.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Decrease BPM"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <div className="flex flex-col items-center leading-none px-0.5">
+              <span className="font-mono text-xs font-semibold tabular-nums text-zinc-100">
+                {bpm}{" "}
+                <span className="text-[9px] text-zinc-400 font-normal">BPM</span>
+              </span>
+              <div className="mt-1 flex items-center gap-1" aria-hidden="true">
+                {[0, 1, 2, 3].map((b) => (
+                  <span
+                    key={b}
+                    className={`h-1 w-1 rounded-full transition-all duration-75 ${
+                      activeBeat === b
+                        ? b === 0
+                          ? "bg-amber-300 scale-125 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
+                          : "bg-zinc-200 scale-110"
+                        : "bg-zinc-700"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBpm((b) => Math.min(180, b + 5))}
+              className="p-0.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Increase BPM"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+
           <div
             className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 backdrop-blur px-3 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.4)]"
             title="Orchestra timeclock in seconds — reference this exact number when conducting (e.g. 'at 45, sonnet 5.5 solo')"

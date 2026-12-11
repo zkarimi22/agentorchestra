@@ -1,6 +1,6 @@
 "use client";
 
-import { MusicianAgent, buildStackCode } from "./orchestra";
+import { DEFAULT_BPM, MusicianAgent, buildStackCode } from "./orchestra";
 import type { StrudelRepl } from "@strudel/webaudio";
 
 type CoreMod = typeof import("@strudel/core");
@@ -168,9 +168,27 @@ class StrudelOrchestraEngine {
     }
   }
 
+  getBeatPosition(): { bar: number; beat: number } | null {
+    if (!this.repl?.scheduler?.started) return null;
+    try {
+      const cycle = this.repl.scheduler.now();
+      if (!Number.isFinite(cycle) || cycle < 0) return null;
+      const bar = Math.floor(cycle) + 1;
+      const beat = Math.floor((cycle % 1) * 4); // 0..3 for 4/4 bar
+      return { bar, beat };
+    } catch {
+      return null;
+    }
+  }
+
   async sync(
     musicians: MusicianAgent[],
-    options: { playing: boolean; ducked: boolean; force?: boolean }
+    options: {
+      playing: boolean;
+      ducked: boolean;
+      bpm?: number;
+      force?: boolean;
+    }
   ): Promise<{
     code: string | null;
     audioState: AudioContextState | "uninitialized";
@@ -184,10 +202,18 @@ class StrudelOrchestraEngine {
     await this.init();
     const audioState = await this.unlockAudio();
 
-    const code = buildStackCode(musicians, options.ducked);
+    const bpm = options.bpm ?? DEFAULT_BPM;
+    const code = buildStackCode(musicians, options.ducked, bpm);
     if (!code) {
       this.stop();
       return { code: null, audioState };
+    }
+
+    // Keep scheduler CPS locked to the silent master BPM
+    try {
+      this.repl?.scheduler?.setCps?.(bpm / 60 / 4);
+    } catch {
+      // setcpm() in evaluated code also sets cps
     }
 
     // If pattern uses GM soundfonts or drum samples, wait briefly for them to register

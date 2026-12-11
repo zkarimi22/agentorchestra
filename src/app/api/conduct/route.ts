@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  CONDUCTOR_SHEET,
+  DEFAULT_BPM,
   INSTRUMENT_PRESETS,
   MODEL_CATALOG,
   MusicianAgent,
@@ -9,6 +11,7 @@ import {
 interface ConductRequest {
   transcript: string;
   currentSecond: number;
+  bpm?: number;
   musicians: MusicianAgent[];
 }
 
@@ -20,11 +23,13 @@ export interface ConductAction {
     | "unmute"
     | "activate"
     | "update_code"
-    | "add_agent";
+    | "add_agent"
+    | "set_bpm";
   triggerSecond: number;
   targetAgentId?: string;
   targetAgentName?: string;
   strudelCode?: string;
+  bpm?: number;
   newAgent?: {
     modelName: string;
     provider: string;
@@ -81,6 +86,29 @@ function localFallbackParse(
   const triggerSecond = extractSecond(transcript, currentSecond);
   const target = findMusicianInText(transcript, musicians);
   const actions: ConductAction[] = [];
+
+  const bpmMatch = lower.match(
+    /(?:bpm|tempo|pace|speed)\s*(?:to|at)?\s*(\d{2,3})|(\d{2,3})\s*bpm/i
+  );
+  if (bpmMatch) {
+    const rawBpm = parseInt(bpmMatch[1] || bpmMatch[2], 10);
+    const clamped = Math.min(200, Math.max(50, rawBpm));
+    actions.push({
+      type: "set_bpm",
+      triggerSecond,
+      bpm: clamped,
+      description: `Set master BPM to ${clamped}`,
+    });
+    return {
+      reply:
+        triggerSecond > currentSecond
+          ? `Scheduled tempo change to ${clamped} BPM at ${triggerSecond}s.`
+          : `Locked the whole orchestra to ${clamped} BPM.`,
+      actions,
+      orchestratorModel,
+      mode: "local-fallback",
+    };
+  }
 
   if (
     /all\s+back|everyone\s+back|unmute\s+all|all\s+on|full\s+orchestra|bring\s+everyone/i.test(
@@ -268,6 +296,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as ConductRequest;
     const { transcript, currentSecond, musicians } = body;
+    const bpm = Math.min(200, Math.max(50, Math.round(body.bpm ?? DEFAULT_BPM)));
 
     if (!transcript || typeof transcript !== "string") {
       return NextResponse.json(
@@ -289,7 +318,18 @@ export async function POST(req: NextRequest) {
     }
 
     const systemPrompt = `You are the Master Orchestrator Agent (${orchestratorModel}) for "Agent Orchestra", a live-conducted AI orchestra running on Strudel.cc.
-Your job is to understand the human conductor's spoken or typed intent, inspect the descriptions of every AI model and its instrument in the orchestra, select the right agent + instrument combo (or add a new one), and return structured conducting actions with valid Strudel JS code.
+Your job is to understand the human conductor's spoken or typed intent, inspect the descriptions of every AI model and its instrument in the orchestra, select the right agent + instrument combo (or add a new one), and return structured conducting actions with valid Strudel JS code locked to the shared conductor's sheet.
+
+SHARED CONDUCTOR'S SHEET (ALL MUSICIANS MUST FOLLOW THIS EXACT GRID):
+- Master Tempo: ${bpm} BPM (silent global clock via setcpm(${bpm}/4))
+- Time Signature: ${CONDUCTOR_SHEET.timeSignature}
+- Key: ${CONDUCTOR_SHEET.key}
+- Phrase Length: ${CONDUCTOR_SHEET.phraseLength}
+- Chord Progression: ${CONDUCTOR_SHEET.chordProgression}
+- Grid Rules:
+  1. ${CONDUCTOR_SHEET.gridRules[0]}
+  2. ${CONDUCTOR_SHEET.gridRules[1]}
+  3. ${CONDUCTOR_SHEET.gridRules[2]}
 
 Current orchestra timeclock: ${currentSecond} seconds.
 
@@ -318,10 +358,11 @@ Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
   "reply": "Short, charismatic 1-sentence confirmation naming which model + instrument you routed to",
   "actions": [
     {
-      "type": "solo" | "all_on" | "mute" | "unmute" | "activate" | "update_code" | "add_agent",
+      "type": "solo" | "all_on" | "mute" | "unmute" | "activate" | "update_code" | "add_agent" | "set_bpm",
       "triggerSecond": number,
       "targetAgentId": "string (required for solo, mute, unmute, activate, update_code)",
       "targetAgentName": "string",
+      "bpm": number, // ONLY for set_bpm (integer 50..200)
       "strudelCode": "valid single Strudel JS expression — ONLY for update_code",
       "newAgent": {
         "modelName": "string",
@@ -397,17 +438,37 @@ ORCHESTRATION & STRUDEL RULES:
         transcript
       );
 
+    const sanitizeLayerCode = (code?: string) =>
+      code
+        ? code
+            .replace(/^\s*setcp[ms]\([^)]*\)\s*;?\s*/gim, "")
+            .replace(/\.cp[ms]\([^)]*\)/gim, "")
+            .trim()
+        : code;
+
     const normalizedActions: ConductAction[] = (
       Array.isArray(parsed.actions) ? parsed.actions : []
     ).map((action) => {
-      if (action.type === "solo" && !userAskedForSolo) {
+      const cleanedAction: ConductAction = {
+        ...action,
+        strudelCode: sanitizeLayerCode(action.strudelCode),
+        newAgent: action.newAgent
+          ? {
+              ...action.newAgent,
+              strudelCode:
+                sanitizeLayerCode(action.newAgent.strudelCode) ??
+                action.newAgent.strudelCode,
+            }
+          : undefined,
+      };
+      if (cleanedAction.type === "solo" && !userAskedForSolo) {
         return {
-          ...action,
+          ...cleanedAction,
           type: "activate",
-          description: action.description.replace(/\bSOLO\b/gi, "JOIN"),
+          description: cleanedAction.description.replace(/\bSOLO\b/gi, "JOIN"),
         };
       }
-      return action;
+      return cleanedAction;
     });
 
     return NextResponse.json({
