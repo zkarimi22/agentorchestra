@@ -5,6 +5,7 @@ export interface MusicianAgent {
   domain: string;
   openRouterModel: string;
   instrument: string;
+  description: string;
   strudelCode: string;
   active: boolean;
   muted: boolean;
@@ -40,63 +41,81 @@ export interface ModelCatalogItem {
   provider: string;
   domain: string;
   openRouterModel: string;
+  description: string;
   accentColor: string;
 }
 
 export interface InstrumentPreset {
   instrument: string;
   label: string;
+  description: string;
   strudelCode: string;
 }
+
+export const ORCHESTRATOR_MODEL_DEFAULT = "deepseek/deepseek-v4.1-flash";
 
 export const MODEL_CATALOG: ModelCatalogItem[] = [
   {
     modelName: "GPT-6 Luna",
     provider: "OpenAI",
     domain: "openai.com",
-    openRouterModel: "openai/gpt-4o",
+    openRouterModel: "openai/gpt-6-luna",
+    description:
+      "Punchy, precise rhythmic backbone. Excels at cinematic drums, percussion grooves, and driving tempo changes.",
     accentColor: "#10A37F",
   },
   {
     modelName: "Sonnet 5.5",
     provider: "Anthropic",
     domain: "anthropic.com",
-    openRouterModel: "anthropic/claude-sonnet-4",
+    openRouterModel: "anthropic/claude-sonnet-5.5",
+    description:
+      "Expressive melodic storyteller. Excels at lead synth melodies, sawtooth hooks, and emotive harmonic phrasing.",
     accentColor: "#D97757",
   },
   {
     modelName: "Gemini 3 Pro",
     provider: "Google",
     domain: "google.com",
-    openRouterModel: "google/gemini-2.5-pro",
+    openRouterModel: "google/gemini-3.8-flash",
+    description:
+      "Lush atmospheric architect. Excels at warm triangle pads, ambient beds, and harmonic foundation.",
     accentColor: "#4285F4",
   },
   {
     modelName: "Grok 4",
     provider: "xAI",
     domain: "x.ai",
-    openRouterModel: "x-ai/grok-3",
+    openRouterModel: "x-ai/grok-4.7",
+    description:
+      "Bold mid-range counterweight. Excels at dramatic viola lines, edgy counter-melodies, and tension.",
     accentColor: "#E5E7EB",
   },
   {
     modelName: "Llama 4",
     provider: "Meta",
     domain: "meta.com",
-    openRouterModel: "meta-llama/llama-3.3-70b-instruct",
+    openRouterModel: "meta-llama/llama-4-maverick",
+    description:
+      "Wide symphonic ensemble player. Excels at soaring string ensemble layers and grand orchestral swells.",
     accentColor: "#0668E1",
   },
   {
-    modelName: "DeepSeek R2",
+    modelName: "DeepSeek 4.1",
     provider: "DeepSeek",
     domain: "deepseek.com",
-    openRouterModel: "deepseek/deepseek-chat",
+    openRouterModel: "deepseek/deepseek-v4.1-flash",
+    description:
+      "Agile virtuoso soloist. Excels at intricate high-register violin lines, arpeggios, and nimble flourishes.",
     accentColor: "#4D6BFE",
   },
   {
     modelName: "Mistral Large",
     provider: "Mistral",
     domain: "mistral.ai",
-    openRouterModel: "mistralai/mistral-large-2411",
+    openRouterModel: "mistralai/mistral-large-4-0",
+    description:
+      "European chamber specialist. Excels at moody grand piano chords, harps, and neoclassical voicings.",
     accentColor: "#FA520F",
   },
   {
@@ -104,6 +123,8 @@ export const MODEL_CATALOG: ModelCatalogItem[] = [
     provider: "Perplexity",
     domain: "perplexity.ai",
     openRouterModel: "perplexity/sonar-pro",
+    description:
+      "Textural innovator. Excels at crisp plucked strings, basslines, and shimmering high harmonics.",
     accentColor: "#20B2AA",
   },
 ];
@@ -112,6 +133,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "SAWTOOTH",
     label: "Lead Sawtooth",
+    description: "Main cinematic lead synth melody in C minor",
     strudelCode: `note("c4 d4 eb4 g4 ~ g4 eb4 d4 c4 ab3 c4 d4 f4 ~ eb4 d4")
   .sound("sawtooth")
   .slow(2)
@@ -123,6 +145,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "TRIANGLE",
     label: "String Pad",
+    description: "Warm low-passed triangle wave pad",
     strudelCode: `note("c4 ~ ~ ~ ab3 ~ ~ ~")
   .sound("triangle")
   .slow(2)
@@ -133,6 +156,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "DRUMS",
     label: "Cinematic Drums",
+    description: "Deep cinematic kick and snare pulse",
     strudelCode: `s("bd ~ ~ sd ~ ~ bd ~")
   .gain(0.9)
   .room(0.4)`,
@@ -140,6 +164,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "VIOLA",
     label: "Mid Strings (Viola)",
+    description: "Rich mid-register viola counter-melody",
     strudelCode: `note("g4 ~ eb4 ~ d4 ~ c4 ~")
   .sound("gm_viola")
   .midichan(5)
@@ -150,6 +175,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "ENSEMBLE",
     label: "String Ensemble Top",
+    description: "Lush upper string ensemble sustain",
     strudelCode: `note("c5 ~ ~ ~ ab4 ~ ~ ~")
   .sound("gm_string_ensemble_2")
   .midichan(7)
@@ -160,6 +186,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "VIOLIN",
     label: "Solo Violin",
+    description: "Soaring high-register solo violin motif",
     strudelCode: `note("~ ~ g5 ~ eb5 ~ d5 ~ c5 ~ d5 ~ eb5 ~ g5 ~")
   .sound("gm_violin")
   .midichan(1)
@@ -172,6 +199,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "PIANO",
     label: "Grand Piano",
+    description: "Moody acoustic grand piano chords in C minor",
     strudelCode: `note("c3 eb3 g3 c4 ab2 c3 eb3 ab3")
   .sound("gm_acoustic_grand_piano")
   .slow(2)
@@ -181,6 +209,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "BASS",
     label: "Sub Bass",
+    description: "Deep filtered sawtooth bassline",
     strudelCode: `note("c2 ~ c2 ~ ab1 ~ g1 ~")
   .sound("sawtooth")
   .lpf(260)
@@ -190,6 +219,7 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     instrument: "HARP",
     label: "Orchestral Harp",
+    description: "Shimmering orchestral harp arpeggio",
     strudelCode: `note("c4 eb4 g4 c5 g4 eb4 d4 f4")
   .sound("gm_orchestral_harp")
   .slow(2)
@@ -200,11 +230,15 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
 ];
 
 /**
- * Default Quick Start (DEMO) 6-piece orchestra.
- * Row 1: GPT-6 Luna (DRUMS), Sonnet 5.5 (SAWTOOTH), Gemini 3 Pro (TRIANGLE)
- * Row 2: Grok 4 (VIOLA), Llama 4 (ENSEMBLE), DeepSeek R2 (VIOLIN)
- *
- * startingOrder reflects the exact 1..6 entrance order from the composition.
+ * Default Quick Start (DEMO) orchestra in U-shaped seating formation:
+ * Outer U-arc (5 seats around conductor webcam):
+ *   1. Top-left:     GPT-6 Luna (DRUMS)       — starting 3
+ *   2. Mid-left:     Sonnet 5.5 (SAWTOOTH)    — starting 1
+ *   3. Bottom-mid:   Gemini 3 Pro (TRIANGLE)  — starting 2
+ *   4. Mid-right:    Grok 4 (VIOLA)           — starting 4
+ *   5. Top-right:    Llama 4 (ENSEMBLE)       — starting 5
+ * Inner/Second arc (closer together, up to 4 seats):
+ *   6. Center-left:  DeepSeek 4.1 (VIOLIN)    — starting 6
  */
 export function createQuickStartOrchestra(): MusicianAgent[] {
   return [
@@ -213,8 +247,10 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
       modelName: "GPT-6 Luna",
       provider: "OpenAI",
       domain: "openai.com",
-      openRouterModel: "openai/gpt-4o",
+      openRouterModel: "openai/gpt-6-luna",
       instrument: "DRUMS",
+      description:
+        "Cinematic percussion & drum kit (bd/sd). Drives rhythm, groove, and impact.",
       strudelCode: `s("bd ~ ~ sd ~ ~ bd ~")
   .gain(0.9)
   .room(0.4)`,
@@ -229,8 +265,10 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
       modelName: "Sonnet 5.5",
       provider: "Anthropic",
       domain: "anthropic.com",
-      openRouterModel: "anthropic/claude-sonnet-4",
+      openRouterModel: "anthropic/claude-sonnet-5.5",
       instrument: "SAWTOOTH",
+      description:
+        "Main melodic lead synth (sawtooth with low-pass filter and delay). Carries the central theme.",
       strudelCode: `note("c4 d4 eb4 g4 ~ g4 eb4 d4 c4 ab3 c4 d4 f4 ~ eb4 d4")
   .sound("sawtooth")
   .slow(2)
@@ -249,8 +287,10 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
       modelName: "Gemini 3 Pro",
       provider: "Google",
       domain: "google.com",
-      openRouterModel: "google/gemini-2.5-pro",
+      openRouterModel: "google/gemini-3.8-flash",
       instrument: "TRIANGLE",
+      description:
+        "Warm atmospheric string pad (filtered triangle synth). Provides lush harmonic foundation.",
       strudelCode: `note("c4 ~ ~ ~ ab3 ~ ~ ~")
   .sound("triangle")
   .slow(2)
@@ -268,8 +308,10 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
       modelName: "Grok 4",
       provider: "xAI",
       domain: "x.ai",
-      openRouterModel: "x-ai/grok-3",
+      openRouterModel: "x-ai/grok-4.7",
       instrument: "VIOLA",
+      description:
+        "Mid-register orchestral strings (gm_viola). Adds dramatic counter-melody and weight.",
       strudelCode: `note("g4 ~ eb4 ~ d4 ~ c4 ~")
   .sound("gm_viola")
   .midichan(5)
@@ -287,8 +329,10 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
       modelName: "Llama 4",
       provider: "Meta",
       domain: "meta.com",
-      openRouterModel: "meta-llama/llama-3.3-70b-instruct",
+      openRouterModel: "meta-llama/llama-4-maverick",
       instrument: "ENSEMBLE",
+      description:
+        "Upper symphonic string ensemble layer (gm_string_ensemble_2). Creates cinematic lift.",
       strudelCode: `note("c5 ~ ~ ~ ab4 ~ ~ ~")
   .sound("gm_string_ensemble_2")
   .midichan(7)
@@ -303,11 +347,13 @@ export function createQuickStartOrchestra(): MusicianAgent[] {
     },
     {
       id: "deepseek-violin",
-      modelName: "DeepSeek R2",
+      modelName: "DeepSeek 4.1",
       provider: "DeepSeek",
       domain: "deepseek.com",
-      openRouterModel: "deepseek/deepseek-chat",
+      openRouterModel: "deepseek/deepseek-v4.1-flash",
       instrument: "VIOLIN",
+      description:
+        "Soaring high-register solo violin (gm_violin). Adds emotional filigree and top-line sparkle.",
       strudelCode: `note("~ ~ g5 ~ eb5 ~ d5 ~ c5 ~ d5 ~ eb5 ~ g5 ~")
   .sound("gm_violin")
   .midichan(1)

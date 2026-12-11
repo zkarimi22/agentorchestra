@@ -23,11 +23,6 @@ export function LandingScreen({
       />
 
       <div className="relative z-10 max-w-xl w-full flex flex-col items-center text-center">
-        <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1 text-[11px] uppercase tracking-[0.22em] text-zinc-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-300 animate-pulse" />
-          Live Strudel.cc × OpenRouter
-        </div>
-
         <h1 className="font-oswald text-6xl sm:text-7xl md:text-8xl font-bold uppercase tracking-tight text-white leading-[0.95] drop-shadow-[0_6px_30px_rgba(255,255,255,0.08)]">
           AGENT ORCHESTRA
         </h1>
@@ -55,10 +50,6 @@ export function LandingScreen({
             <span>Design your Orchestra</span>
           </button>
         </div>
-
-        <p className="mt-10 text-xs text-zinc-600 tracking-wide">
-          Allow camera &amp; mic in Quick Start to conduct with your voice.
-        </p>
       </div>
     </main>
   );

@@ -68,6 +68,7 @@ export function DesignOrchestra({ onBack, onLaunch }: DesignOrchestraProps) {
         domain: model.domain,
         openRouterModel: model.openRouterModel,
         instrument: preset.instrument,
+        description: `${model.description} Playing ${preset.description}.`,
         strudelCode: preset.strudelCode,
         active: true,
         muted: false,

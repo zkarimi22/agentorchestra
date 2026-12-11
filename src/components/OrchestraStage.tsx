@@ -60,7 +60,7 @@ export function OrchestraStage({
   const [musicians, setMusicians] = useState<MusicianAgent[]>(initialMusicians);
   const [isPlaying, setIsPlaying] = useState(true);
   const [audioStatus, setAudioStatus] = useState<
-    "loading" | "ready" | "error"
+    "loading" | "ready" | "suspended" | "error"
   >("loading");
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -105,7 +105,10 @@ export function OrchestraStage({
 
   // 1. Prompt & start user webcam on mount
   const startCamera = useCallback(async () => {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
       setCamState("denied");
       return;
     }
@@ -153,8 +156,16 @@ export function OrchestraStage({
           ducked: isDucked,
         });
         if (!cancelled) {
-          setAudioStatus(result.error ? "error" : "ready");
-          setAudioError(result.error ?? null);
+          if (result.error) {
+            setAudioStatus("error");
+            setAudioError(result.error);
+          } else if (isPlaying && result.audioState === "suspended") {
+            setAudioStatus("suspended");
+            setAudioError(null);
+          } else {
+            setAudioStatus("ready");
+            setAudioError(null);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -176,6 +187,23 @@ export function OrchestraStage({
       strudelEngine.stop();
     };
   }, []);
+
+  const handleManualAudioUnlock = useCallback(async () => {
+    const state = await strudelEngine.unlockAudio();
+    const res = await strudelEngine.sync(musiciansRef.current, {
+      playing: true,
+      ducked: isDucked,
+      force: true,
+    });
+    setIsPlaying(true);
+    if (res.error) {
+      setAudioStatus("error");
+      setAudioError(res.error);
+    } else if (state === "running" || res.audioState === "running") {
+      setAudioStatus("ready");
+      setAudioError(null);
+    }
+  }, [isDucked]);
 
   // 3. Apply a single conducting action to orchestra state
   const applyAction = useCallback((action: ConductAction) => {
@@ -232,6 +260,9 @@ export function OrchestraStage({
             domain: action.newAgent.domain,
             openRouterModel: action.newAgent.openRouterModel,
             instrument: action.newAgent.instrument.toUpperCase(),
+            description:
+              action.newAgent.description ||
+              `Live-added ${action.newAgent.instrument} musician`,
             strudelCode: action.newAgent.strudelCode,
             active: true,
             muted: false,
@@ -277,6 +308,7 @@ export function OrchestraStage({
               domain: ev.newAgent.domain,
               openRouterModel: ev.newAgent.openRouterModel,
               instrument: ev.newAgent.instrument,
+              description: ev.newAgent.description,
               strudelCode: ev.newAgent.strudelCode,
               accentColor: ev.newAgent.accentColor,
             }
@@ -303,7 +335,7 @@ export function OrchestraStage({
       if (!cleaned) return;
 
       setIsProcessingCue(true);
-      setConductorMessage(`"${cleaned}" — conducting...`);
+      setConductorMessage(`"${cleaned}" — orchestrating...`);
 
       try {
         const res = await fetch("/api/conduct", {
@@ -366,7 +398,7 @@ export function OrchestraStage({
           );
         }
       } catch {
-        setConductorMessage("Network error while contacting AI conductor.");
+        setConductorMessage("Network error while contacting AI orchestrator.");
       } finally {
         setIsProcessingCue(false);
       }
@@ -376,6 +408,8 @@ export function OrchestraStage({
 
   // 6. Wave icon click -> duck audio & start/stop voice dictation
   const toggleVoiceConducting = useCallback(() => {
+    strudelEngine.unlockAudio();
+
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
@@ -452,8 +486,9 @@ export function OrchestraStage({
     }
   }, [isListening, submitConductorInstruction]);
 
-  // Card tap toggle
+  // Card tap toggle (also ensures WebAudio is unlocked on gesture)
   const handleToggleMusician = useCallback((id: string) => {
+    strudelEngine.unlockAudio();
     setMusicians((prev) =>
       prev.map((m) => {
         if (m.id !== id) return m;
@@ -472,6 +507,7 @@ export function OrchestraStage({
   }, [musicians]);
 
   const handleCueNext = useCallback(() => {
+    strudelEngine.unlockAudio();
     if (!nextInactiveInOrder) return;
     setMusicians((prev) =>
       prev.map((m) =>
@@ -486,6 +522,7 @@ export function OrchestraStage({
   }, [nextInactiveInOrder]);
 
   const handleAllIn = useCallback(() => {
+    strudelEngine.unlockAudio();
     setMusicians((prev) =>
       prev.map((m) => ({ ...m, active: true, muted: false, solo: false }))
     );
@@ -499,10 +536,33 @@ export function OrchestraStage({
     return !m.muted;
   };
 
-  // Split musicians into Row 1 (first 3), Row 2 (next 3), and any extra rows
-  const row1 = musicians.slice(0, 3);
-  const row2 = musicians.slice(3, 6);
-  const extraRows = musicians.slice(6);
+  // U-shape orchestra seating:
+  // Row 1 (outer U-arc of 5 around the webcam): Luna (top-left), Sonnet (mid-left), Gemini (center), Grok (mid-right), Llama (top-right)
+  // Row 2 (closer concentric arc of up to 4 below): DeepSeek + any added musicians
+  const outerArc = musicians.slice(0, 5);
+  const innerArc = musicians.slice(5, 9);
+  const overflowArc = musicians.slice(9);
+
+  // U-curve vertical offsets for the 5-seat outer arc wrapping around the webcam
+  const outerArcOffsets = [
+    "-translate-y-10 sm:-translate-y-24 md:-translate-y-28", // 0: Top-left (GPT-6 Luna)
+    "-translate-y-2 sm:-translate-y-8 md:-translate-y-10", // 1: Mid-left (Sonnet 5.5)
+    "translate-y-3 sm:translate-y-2 md:translate-y-2", // 2: Bottom-center (Gemini 3 Pro)
+    "-translate-y-2 sm:-translate-y-8 md:-translate-y-10", // 3: Mid-right (Grok 4)
+    "-translate-y-10 sm:-translate-y-24 md:-translate-y-28", // 4: Top-right (Llama 4)
+  ];
+
+  // Gentle U-curve vertical offsets for the tighter 4-seat second row
+  const getInnerArcOffset = (idx: number, count: number): string => {
+    if (count <= 2) return "";
+    if (count === 3) {
+      return idx === 1 ? "translate-y-2 sm:translate-y-3" : "-translate-y-1";
+    }
+    // 4 seats: outer 2 slightly raised, middle 2 slightly lower
+    return idx === 0 || idx === 3
+      ? "-translate-y-2 sm:-translate-y-3"
+      : "translate-y-2 sm:translate-y-3";
+  };
 
   const upcomingSchedule = schedule.filter((ev) => !ev.executed);
 
@@ -518,6 +578,7 @@ export function OrchestraStage({
 
   const saveInspectedCode = () => {
     if (!inspectedAgentId) return;
+    strudelEngine.unlockAudio();
     setMusicians((prev) =>
       prev.map((m) =>
         m.id === inspectedAgentId
@@ -535,7 +596,7 @@ export function OrchestraStage({
   };
 
   return (
-    <div className="relative min-h-dvh w-full flex flex-col justify-between px-3 sm:px-6 pt-3 pb-6 overflow-x-hidden">
+    <div className="relative min-h-dvh w-full flex flex-col justify-between px-3 sm:px-6 pt-3 pb-5 overflow-x-hidden">
       {/* Subtle overhead stage light */}
       <div
         className="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-[560px] h-[320px] rounded-full opacity-20 blur-[110px]"
@@ -547,7 +608,7 @@ export function OrchestraStage({
 
       {/* TOP BAR: Controls left, Second-based Time Clock right */}
       <header className="relative z-20 w-full max-w-5xl mx-auto flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => {
@@ -562,7 +623,10 @@ export function OrchestraStage({
 
           <button
             type="button"
-            onClick={() => setIsPlaying((p) => !p)}
+            onClick={() => {
+              strudelEngine.unlockAudio();
+              setIsPlaying((p) => !p);
+            }}
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               isPlaying
                 ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/20"
@@ -582,6 +646,17 @@ export function OrchestraStage({
             )}
           </button>
 
+          {audioStatus === "suspended" && (
+            <button
+              type="button"
+              onClick={handleManualAudioUnlock}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-300/20 px-3 py-1.5 text-xs font-semibold text-amber-200 animate-pulse cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Tap for Sound</span>
+            </button>
+          )}
+
           {nextInactiveInOrder ? (
             <button
               type="button"
@@ -590,9 +665,7 @@ export function OrchestraStage({
               title={`Bring in starting #${nextInactiveInOrder.startingOrder}: ${nextInactiveInOrder.instrument}`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>
-                Cue {nextInactiveInOrder.instrument}
-              </span>
+              <span>Cue {nextInactiveInOrder.instrument}</span>
             </button>
           ) : null}
 
@@ -606,10 +679,10 @@ export function OrchestraStage({
           </button>
         </div>
 
-        {/* TOP-RIGHT TIME CLOCK (seconds format: XXs, e.g., 42s, 320s) */}
-        <div className="flex items-center gap-1.5">
+        {/* TOP-RIGHT TIME CLOCK (seconds format: XX sec) */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
-            className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 backdrop-blur px-3.5 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.4)]"
+            className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 backdrop-blur px-3 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.4)]"
             title="Orchestra timeclock in seconds — reference this exact number when conducting (e.g. 'at 45, sonnet 5.5 solo')"
           >
             <Clock className="w-3.5 h-3.5 text-amber-300" />
@@ -636,10 +709,10 @@ export function OrchestraStage({
         </div>
       </header>
 
-      {/* CENTER STAGE: Wave Icon + Square Webcam + Orchestra Cards */}
-      <main className="relative z-10 w-full max-w-4xl mx-auto flex-1 flex flex-col items-center justify-center py-3 sm:py-5">
+      {/* CENTER STAGE: Wave Icon + Square Webcam + U-Shaped Orchestra Seating */}
+      <main className="relative z-10 w-full max-w-4xl mx-auto flex-1 flex flex-col items-center justify-center py-3 sm:py-4">
         {/* WAVE-LIKE ICON ABOVE WEBCAM */}
-        <div className="flex flex-col items-center mb-2.5 sm:mb-3">
+        <div className="flex flex-col items-center mb-2.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -647,7 +720,7 @@ export function OrchestraStage({
               disabled={isProcessingCue}
               aria-label="Dictate conducting instruction"
               title="Click to lower volume and speak a conducting instruction"
-              className={`group relative inline-flex items-center justify-center gap-1 h-10 sm:h-11 px-4 rounded-full border transition-all duration-200 cursor-pointer ${
+              className={`group relative inline-flex items-center justify-center gap-1 h-9 sm:h-10 px-3.5 rounded-full border transition-all duration-200 cursor-pointer ${
                 isListening
                   ? "bg-amber-300/20 border-amber-300 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.35)] scale-105"
                   : "bg-zinc-900/90 border-white/15 text-zinc-200 hover:border-white/35 hover:bg-zinc-800/90"
@@ -656,7 +729,7 @@ export function OrchestraStage({
               {isProcessingCue ? (
                 <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
               ) : (
-                <div className="flex items-center gap-[3px] h-5">
+                <div className="flex items-center gap-[3px] h-4">
                   {[0.45, 0.9, 0.65, 1, 0.6, 0.85, 0.4].map((h, idx) => (
                     <span
                       key={idx}
@@ -666,7 +739,7 @@ export function OrchestraStage({
                           : "bg-zinc-300 group-hover:bg-white"
                       }`}
                       style={{
-                        height: `${Math.round(h * 18)}px`,
+                        height: `${Math.round(h * 16)}px`,
                         animationDelay: `${idx * 0.09}s`,
                       }}
                     />
@@ -674,37 +747,43 @@ export function OrchestraStage({
                 </div>
               )}
               <span className="ml-1.5 text-[11px] font-medium tracking-wide uppercase">
-                {isListening ? "Listening" : isProcessingCue ? "Syncing" : "Conduct"}
+                {isListening
+                  ? "Listening"
+                  : isProcessingCue
+                    ? "Syncing"
+                    : "Conduct"}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShowTextCue((s) => !s)}
+              onClick={() => {
+                strudelEngine.unlockAudio();
+                setShowTextCue((s) => !s);
+              }}
               title="Type a conducting cue instead"
-              className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
+              className={`p-2 rounded-full border transition-colors cursor-pointer ${
                 showTextCue
                   ? "border-amber-300/60 bg-amber-300/15 text-amber-200"
                   : "border-white/10 bg-zinc-900/80 text-zinc-400 hover:text-white hover:border-white/25"
               }`}
             >
-              <Keyboard className="w-4 h-4" />
+              <Keyboard className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Volume ducking indicator */}
           {isDucked && (
-            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-amber-200/90">
+            <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-amber-200/90">
               <VolumeX className="w-3 h-3" />
               <span>Orchestra volume ducked while you direct</span>
             </div>
           )}
         </div>
 
-        {/* SQUARE WEBCAM WITH SMOOTHENED BORDER RADIUS NEAR TOP CENTER */}
-        <div className="relative">
+        {/* SQUARE WEBCAM WITH SMOOTHENED BORDER RADIUS AT TOP CENTER */}
+        <div className="relative z-20">
           <div
-            className={`relative w-32 h-32 sm:w-40 sm:h-40 md:w-44 md:h-44 rounded-[28px] sm:rounded-[34px] overflow-hidden border-2 transition-all duration-300 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.65)] ${
+            className={`relative w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 rounded-[26px] sm:rounded-[32px] overflow-hidden border-2 transition-all duration-300 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.65)] ${
               isListening
                 ? "border-amber-300 shadow-[0_0_38px_rgba(251,191,36,0.3)]"
                 : "border-white/20"
@@ -722,21 +801,21 @@ export function OrchestraStage({
               <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-gradient-to-b from-zinc-900 to-zinc-950">
                 {camState === "prompting" ? (
                   <>
-                    <Camera className="w-6 h-6 text-zinc-400 animate-pulse mb-1.5" />
+                    <Camera className="w-5 h-5 text-zinc-400 animate-pulse mb-1" />
                     <span className="text-[10px] uppercase tracking-widest text-zinc-400">
                       Allow Cam
                     </span>
                   </>
                 ) : (
                   <>
-                    <CameraOff className="w-5 h-5 text-zinc-500 mb-1.5" />
+                    <CameraOff className="w-5 h-5 text-zinc-500 mb-1" />
                     <span className="text-[10px] text-zinc-400 leading-tight">
-                      Conductor Cam Off
+                      Cam Off
                     </span>
                     <button
                       type="button"
                       onClick={startCamera}
-                      className="mt-1.5 text-[10px] text-amber-300 underline underline-offset-2 cursor-pointer"
+                      className="mt-1 text-[10px] text-amber-300 underline underline-offset-2 cursor-pointer"
                     >
                       Enable
                     </button>
@@ -745,15 +824,14 @@ export function OrchestraStage({
               </div>
             )}
 
-            {/* Subtle conductor badge */}
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 px-2.5 py-0.5 text-[9px] uppercase tracking-[0.18em] text-zinc-200 whitespace-nowrap">
+            <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 px-2 py-0.5 text-[8px] uppercase tracking-[0.18em] text-zinc-200 whitespace-nowrap">
               Conductor
             </div>
           </div>
         </div>
 
         {/* LIVE TRANSCRIPT / TEXT CUE INPUT / CONDUCTOR FEEDBACK */}
-        <div className="mt-3 w-full max-w-md flex flex-col items-center gap-2 min-h-[28px]">
+        <div className="relative z-20 mt-2.5 w-full max-w-sm flex flex-col items-center gap-1.5 min-h-[24px]">
           {showTextCue && (
             <form
               onSubmit={(e) => {
@@ -771,7 +849,7 @@ export function OrchestraStage({
                 onChange={(e) => setTextCue(e.target.value)}
                 placeholder='e.g. "at 45, sonnet 5.5 solo" or "add mistral on piano"'
                 autoFocus
-                className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+                className="flex-1 bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
               />
               <button
                 type="submit"
@@ -784,30 +862,34 @@ export function OrchestraStage({
           )}
 
           {interimTranscript ? (
-            <p className="text-xs sm:text-sm text-amber-200 font-medium text-center px-3 py-1 rounded-full bg-amber-300/10 border border-amber-300/20">
+            <p className="text-xs text-amber-200 font-medium text-center px-3 py-1 rounded-full bg-amber-300/10 border border-amber-300/20">
               “{interimTranscript}”
             </p>
           ) : (
-            <p className="text-[11px] sm:text-xs text-zinc-400 text-center max-w-sm leading-snug">
+            <p className="text-[11px] text-zinc-400 text-center max-w-xs leading-snug">
               {audioStatus === "loading" && isPlaying
                 ? "Warming up Strudel synths & soundfonts..."
-                : audioError
-                  ? `Strudel error: ${audioError}`
-                  : conductorMessage}
+                : audioStatus === "suspended"
+                  ? "Browser paused audio — tap 'Tap for Sound' or any musician."
+                  : audioError
+                    ? `Strudel error: ${audioError}`
+                    : conductorMessage}
             </p>
           )}
         </div>
 
         {/* UPCOMING SCHEDULED CUES STRIP */}
         {upcomingSchedule.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 max-w-xl">
+          <div className="relative z-20 mt-2 flex flex-wrap items-center justify-center gap-1.5 max-w-xl">
             {upcomingSchedule.map((ev) => (
               <span
                 key={ev.id}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-amber-300/10 px-2.5 py-0.5 text-[11px] font-mono text-amber-200"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-amber-300/10 px-2.5 py-0.5 text-[10px] font-mono text-amber-200"
               >
                 <span>@{ev.triggerSecond}s</span>
-                <span className="text-zinc-200 font-sans">{ev.description}</span>
+                <span className="text-zinc-200 font-sans">
+                  {ev.description}
+                </span>
                 <button
                   type="button"
                   onClick={() =>
@@ -823,14 +905,20 @@ export function OrchestraStage({
           </div>
         )}
 
-        {/* ORCHESTRA SEATING: TWO ROWS OF 3 SMOOTHENED CARDS */}
+        {/* ORCHESTRA SEATING FORMATION: U-SHAPE AROUND WEBCAM */}
         <section
-          aria-label="AI Orchestra Lineup"
-          className="mt-5 sm:mt-8 w-full max-w-2xl flex flex-col gap-5 sm:gap-7"
+          aria-label="AI Orchestra Seating Formation"
+          className="relative z-10 mt-6 sm:mt-4 w-full max-w-[380px] sm:max-w-[660px] md:max-w-[780px] flex flex-col items-center"
         >
-          {/* ROW 1 — flows in from the LEFT */}
-          <div className="animate-row-left grid grid-cols-3 gap-3 sm:gap-7 md:gap-10 items-start justify-items-center">
-            {row1.map((musician, idx) => (
+          {/* Subtle decorative orchestra arc guide line */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-10 sm:-top-16 left-1/2 -translate-x-1/2 w-[92%] h-[170px] sm:h-[240px] rounded-b-[999px] border-b border-x border-white/[0.04]"
+          />
+
+          {/* ROW 1 — 5-seat U-arc wrapping around the conductor (flows in from LEFT) */}
+          <div className="animate-row-left w-full grid grid-cols-5 gap-1.5 sm:gap-4 md:gap-6 items-start justify-items-center pt-2 sm:pt-4">
+            {outerArc.map((musician, idx) => (
               <MusicianCard
                 key={musician.id}
                 musician={musician}
@@ -839,19 +927,15 @@ export function OrchestraStage({
                 queuedCue={getQueuedCueForAgent(musician.id)}
                 onToggle={handleToggleMusician}
                 onInspect={openInspectModal}
-                className={
-                  idx === 1
-                    ? "w-full sm:translate-y-3"
-                    : "w-full"
-                }
+                className={outerArcOffsets[idx] ?? ""}
               />
             ))}
           </div>
 
-          {/* ROW 2 — flows in from the RIGHT */}
-          {row2.length > 0 && (
-            <div className="animate-row-right grid grid-cols-3 gap-3 sm:gap-7 md:gap-10 items-start justify-items-center">
-              {row2.map((musician, idx) => (
+          {/* ROW 2 — up to 4 seats, closer together in a concentric arc (flows in from RIGHT) */}
+          {innerArc.length > 0 && (
+            <div className="animate-row-right mt-5 sm:mt-8 w-full max-w-[290px] sm:max-w-[440px] md:max-w-[500px] flex items-start justify-center gap-3 sm:gap-6 md:gap-8">
+              {innerArc.map((musician, idx) => (
                 <MusicianCard
                   key={musician.id}
                   musician={musician}
@@ -860,20 +944,16 @@ export function OrchestraStage({
                   queuedCue={getQueuedCueForAgent(musician.id)}
                   onToggle={handleToggleMusician}
                   onInspect={openInspectModal}
-                  className={
-                    idx === 1
-                      ? "w-full sm:translate-y-3"
-                      : "w-full"
-                  }
+                  className={getInnerArcOffset(idx, innerArc.length)}
                 />
               ))}
             </div>
           )}
 
-          {/* EXTRA MUSICIANS ADDED LIVE VIA VOICE OR DESIGNER */}
-          {extraRows.length > 0 && (
-            <div className="animate-row-left grid grid-cols-3 gap-3 sm:gap-7 md:gap-10 items-start justify-items-center pt-1">
-              {extraRows.map((musician) => (
+          {/* OVERFLOW ROW if user adds > 9 musicians */}
+          {overflowArc.length > 0 && (
+            <div className="animate-row-left mt-6 w-full max-w-[360px] sm:max-w-[520px] flex flex-wrap items-start justify-center gap-3 sm:gap-6">
+              {overflowArc.map((musician) => (
                 <MusicianCard
                   key={musician.id}
                   musician={musician}
@@ -882,7 +962,6 @@ export function OrchestraStage({
                   queuedCue={getQueuedCueForAgent(musician.id)}
                   onToggle={handleToggleMusician}
                   onInspect={openInspectModal}
-                  className="w-full"
                 />
               ))}
             </div>

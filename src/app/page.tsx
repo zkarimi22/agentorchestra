@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MusicianAgent, createQuickStartOrchestra } from "@/lib/orchestra";
+import { strudelEngine } from "@/lib/strudelEngine";
 import { LandingScreen } from "@/components/LandingScreen";
 import { OrchestraStage } from "@/components/OrchestraStage";
 import { DesignOrchestra } from "@/components/DesignOrchestra";
@@ -28,6 +29,7 @@ export default function Home() {
       <DesignOrchestra
         onBack={() => setView("landing")}
         onLaunch={(customRoster) => {
+          void strudelEngine.unlockAudio();
           setStageMusicians(customRoster);
           setView("stage");
         }}
@@ -38,6 +40,7 @@ export default function Home() {
   return (
     <LandingScreen
       onQuickStart={() => {
+        void strudelEngine.unlockAudio();
         setStageMusicians(createQuickStartOrchestra());
         setView("stage");
       }}

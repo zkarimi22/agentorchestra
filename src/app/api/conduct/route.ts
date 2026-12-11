@@ -3,6 +3,7 @@ import {
   INSTRUMENT_PRESETS,
   MODEL_CATALOG,
   MusicianAgent,
+  ORCHESTRATOR_MODEL_DEFAULT,
 } from "@/lib/orchestra";
 
 interface ConductRequest {
@@ -30,6 +31,7 @@ export interface ConductAction {
     domain: string;
     openRouterModel: string;
     instrument: string;
+    description: string;
     strudelCode: string;
     accentColor: string;
   };
@@ -39,32 +41,8 @@ export interface ConductAction {
 interface ConductResponse {
   reply: string;
   actions: ConductAction[];
+  orchestratorModel: string;
   mode: "openrouter" | "local-fallback";
-}
-
-function resolveModelOverride(slug: string): string {
-  if (slug.startsWith("openai/") && process.env.OPENROUTER_MODEL_OPENAI) {
-    return process.env.OPENROUTER_MODEL_OPENAI;
-  }
-  if (slug.startsWith("anthropic/") && process.env.OPENROUTER_MODEL_ANTHROPIC) {
-    return process.env.OPENROUTER_MODEL_ANTHROPIC;
-  }
-  if (slug.startsWith("google/") && process.env.OPENROUTER_MODEL_GOOGLE) {
-    return process.env.OPENROUTER_MODEL_GOOGLE;
-  }
-  if (slug.startsWith("x-ai/") && process.env.OPENROUTER_MODEL_XAI) {
-    return process.env.OPENROUTER_MODEL_XAI;
-  }
-  if (slug.startsWith("meta-llama/") && process.env.OPENROUTER_MODEL_META) {
-    return process.env.OPENROUTER_MODEL_META;
-  }
-  if (slug.startsWith("deepseek/") && process.env.OPENROUTER_MODEL_DEEPSEEK) {
-    return process.env.OPENROUTER_MODEL_DEEPSEEK;
-  }
-  if (slug.startsWith("mistralai/") && process.env.OPENROUTER_MODEL_MISTRAL) {
-    return process.env.OPENROUTER_MODEL_MISTRAL;
-  }
-  return slug;
 }
 
 function findMusicianInText(
@@ -96,7 +74,8 @@ function extractSecond(text: string, currentSecond: number): number {
 function localFallbackParse(
   transcript: string,
   currentSecond: number,
-  musicians: MusicianAgent[]
+  musicians: MusicianAgent[],
+  orchestratorModel: string
 ): ConductResponse {
   const lower = transcript.toLowerCase();
   const triggerSecond = extractSecond(transcript, currentSecond);
@@ -122,6 +101,7 @@ function localFallbackParse(
           ? `Scheduled full orchestra back on at ${triggerSecond}s.`
           : "Bringing the entire orchestra back in.",
       actions,
+      orchestratorModel,
       mode: "local-fallback",
     };
   }
@@ -140,6 +120,7 @@ function localFallbackParse(
           ? `Locked in: ${target.modelName} will solo at ${triggerSecond}s while everyone else goes quiet.`
           : `${target.modelName} is soloing now.`,
       actions,
+      orchestratorModel,
       mode: "local-fallback",
     };
   }
@@ -158,6 +139,7 @@ function localFallbackParse(
           ? `Will mute ${target.modelName} at ${triggerSecond}s.`
           : `Muted ${target.modelName}.`,
       actions,
+      orchestratorModel,
       mode: "local-fallback",
     };
   }
@@ -179,6 +161,7 @@ function localFallbackParse(
           ? `Queued ${target.modelName} (${target.instrument}) at ${triggerSecond}s.`
           : `Bringing in ${target.modelName} on ${target.instrument}.`,
       actions,
+      orchestratorModel,
       mode: "local-fallback",
     };
   }
@@ -189,12 +172,12 @@ function localFallbackParse(
         (m) =>
           lower.includes(m.provider.toLowerCase()) ||
           lower.includes(m.modelName.toLowerCase().split(" ")[0])
-      ) ?? MODEL_CATALOG[MODEL_CATALOG.length - 1];
+      ) ?? MODEL_CATALOG[MODEL_CATALOG.length - 2];
 
     const matchedInstrument =
       INSTRUMENT_PRESETS.find((p) =>
         lower.includes(p.instrument.toLowerCase())
-      ) ?? INSTRUMENT_PRESETS[6]; // Piano default
+      ) ?? INSTRUMENT_PRESETS[6];
 
     actions.push({
       type: "add_agent",
@@ -205,6 +188,7 @@ function localFallbackParse(
         domain: matchedModel.domain,
         openRouterModel: matchedModel.openRouterModel,
         instrument: matchedInstrument.instrument,
+        description: matchedInstrument.description,
         strudelCode: matchedInstrument.strudelCode,
         accentColor: matchedModel.accentColor,
       },
@@ -212,21 +196,55 @@ function localFallbackParse(
     });
 
     return {
-      reply: `Added ${matchedModel.modelName} on ${matchedInstrument.instrument}. (Add OPENROUTER_API_KEY in .env.local for custom AI-composed Strudel patterns.)`,
+      reply: `Added ${matchedModel.modelName} on ${matchedInstrument.instrument}.`,
       actions,
+      orchestratorModel,
       mode: "local-fallback",
     };
   }
 
   return {
     reply:
-      "Couldn't match that cue locally. Try 'Luna solo at 45', 'all back on at 60', 'start drums', or add OPENROUTER_API_KEY for full AI conducting & Strudel generation.",
+      "Couldn't match that cue locally. Try 'Luna solo at 45', 'all back on at 60', or 'start drums'.",
     actions: [],
+    orchestratorModel,
     mode: "local-fallback",
   };
 }
 
+async function callOpenRouterOrchestrator(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+) {
+  const payload = {
+    model,
+    temperature: 0.3,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+  };
+
+  return fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer":
+        process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000",
+      "X-Title": "Agent Orchestra",
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function POST(req: NextRequest) {
+  const orchestratorModel =
+    process.env.OPENROUTER_ORCHESTRATOR_MODEL?.trim() ||
+    ORCHESTRATOR_MODEL_DEFAULT;
+
   try {
     const body = (await req.json()) as ConductRequest;
     const { transcript, currentSecond, musicians } = body;
@@ -238,28 +256,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const openRouterKey = process.env.OPENROUTER_API_KEY;
+    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
     if (!openRouterKey) {
       return NextResponse.json(
-        localFallbackParse(transcript, currentSecond, musicians)
+        localFallbackParse(
+          transcript,
+          currentSecond,
+          musicians,
+          orchestratorModel
+        )
       );
     }
 
-    const targetMusician = findMusicianInText(transcript, musicians);
-    const chosenSlug = resolveModelOverride(
-      targetMusician?.openRouterModel ?? "anthropic/claude-sonnet-4"
-    );
+    const systemPrompt = `You are the Master Orchestrator Agent (${orchestratorModel}) for "Agent Orchestra", a live-conducted AI orchestra running on Strudel.cc.
+Your job is to understand the human conductor's spoken or typed intent, inspect the descriptions of every AI model and its instrument in the orchestra, select the right agent + instrument combo (or add a new one), and return structured conducting actions with valid Strudel JS code.
 
-    const systemPrompt = `You are the AI Conductor & Strudel.cc Live-Coding Orchestrator for "Agent Orchestra".
-The human conductor speaks live instructions while watching a second-based clock (currentSecond = ${currentSecond}).
+Current orchestra timeclock: ${currentSecond} seconds.
 
-Current orchestra lineup:
+Current musicians on stage:
 ${JSON.stringify(
   musicians.map((m) => ({
     id: m.id,
     modelName: m.modelName,
     provider: m.provider,
     instrument: m.instrument,
+    description: m.description,
     active: m.active,
     muted: m.muted,
     solo: m.solo,
@@ -269,74 +290,74 @@ ${JSON.stringify(
   2
 )}
 
-Available model catalog if adding a new musician:
-${JSON.stringify(MODEL_CATALOG)}
+Available AI models to recruit when adding a new musician:
+${JSON.stringify(MODEL_CATALOG, null, 2)}
 
-Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON) matching this schema:
+Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
 {
-  "reply": "Short, charismatic 1-sentence conductor confirmation",
+  "reply": "Short, charismatic 1-sentence confirmation naming which model + instrument you routed to",
   "actions": [
     {
       "type": "solo" | "all_on" | "mute" | "unmute" | "activate" | "update_code" | "add_agent",
-      "triggerSecond": number, // integer second on the clock; use ${currentSecond} for immediate execution
+      "triggerSecond": number,
       "targetAgentId": "string (required for solo, mute, unmute, activate, update_code)",
       "targetAgentName": "string",
-      "strudelCode": "valid single Strudel JS expression like note(\"c4 eb4 g4\").sound(\"sawtooth\").slow(2).room(0.7).gain(0.8) — ONLY for update_code",
-      "newAgent": { // ONLY for add_agent
+      "strudelCode": "valid single Strudel JS expression — ONLY for update_code",
+      "newAgent": {
         "modelName": "string",
         "provider": "string",
         "domain": "company domain for Brandfetch e.g. mistral.ai",
         "openRouterModel": "openrouter slug",
         "instrument": "UPPERCASE SHORT LABEL e.g. PIANO, BASS, HARP, FLUTE",
+        "description": "1-sentence musical role description",
         "strudelCode": "valid single Strudel JS expression",
         "accentColor": "#hex"
       },
-      "description": "short label for the schedule badge e.g. 'Sonnet 5.5 SOLO @ 320s'"
+      "description": "short badge text e.g. 'Sonnet 5.5 SOLO @ 320s'"
     }
   ]
 }
 
-STRUDEL RULES:
+ORCHESTRATION & STRUDEL RULES:
+- Use each musician's description and instrument to match intent even when the user doesn't name the model directly (e.g. "bring in the melody" -> Sonnet 5.5 SAWTOOTH, "drop the beat" -> GPT-6 Luna DRUMS, "add warm pads" -> Gemini 3 Pro TRIANGLE).
 - Use valid Strudel JS functions: note("..."), s("..."), .sound("sawtooth"|"triangle"|"sine"|"square"|"gm_violin"|"gm_viola"|"gm_cello"|"gm_string_ensemble_2"|"gm_acoustic_grand_piano"|"gm_orchestral_harp"|"gm_flute"|"gm_trumpet"|"gm_french_horn"), .slow(n), .fast(n), .lpf(n), .room(n), .delay(n), .gain(n).
 - For drums use s("bd ~ sd ~ hh*4").gain(0.9).room(0.4).
 - NEVER wrap individual strudelCode in stack(...) or .play() — the engine stacks them automatically.
 - Keep harmony compatible with C minor (c, d, eb, f, g, ab, bb) unless asked otherwise.
-- If the user asks for multiple timed events (e.g. "Luna solo at 45 and all back on at 60"), emit multiple items in "actions".`;
+- For immediate actions, set triggerSecond to ${currentSecond}. For timed cues like "at 320", set triggerSecond to 320.
+- If the user asks for multiple cues in one breath (e.g. "Luna solo at 45 and all back on at 60"), emit multiple items in "actions".`;
 
-    const orRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${openRouterKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer":
-          process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000",
-        "X-Title": "Agent Orchestra",
-      },
-      body: JSON.stringify({
-        model: chosenSlug,
-        temperature: 0.35,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: transcript },
-        ],
-      }),
-    });
+    const orRes = await callOpenRouterOrchestrator(
+      openRouterKey,
+      orchestratorModel,
+      systemPrompt,
+      transcript
+    );
 
     if (!orRes.ok) {
       const errText = await orRes.text();
-      console.error("OpenRouter error:", orRes.status, errText);
-      const fallback = localFallbackParse(transcript, currentSecond, musicians);
+      console.error(
+        `OpenRouter error (${orchestratorModel}):`,
+        orRes.status,
+        errText
+      );
+      const fallback = localFallbackParse(
+        transcript,
+        currentSecond,
+        musicians,
+        orchestratorModel
+      );
       return NextResponse.json({
         ...fallback,
-        reply: `${fallback.reply} (OpenRouter returned ${orRes.status})`,
+        reply: `${fallback.reply} (OpenRouter ${orRes.status} on ${orchestratorModel})`,
       });
     }
 
     const orData = await orRes.json();
     const rawContent: string = orData?.choices?.[0]?.message?.content ?? "{}";
 
-    const cleaned = rawContent
+    const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+    const cleaned = (jsonMatch ? jsonMatch[0] : rawContent)
       .replace(/^```json\s*/i, "")
       .replace(/^```\s*/i, "")
       .replace(/```$/i, "")
@@ -348,8 +369,9 @@ STRUDEL RULES:
     };
 
     return NextResponse.json({
-      reply: parsed.reply || "Cue received.",
+      reply: parsed.reply || "Cue orchestrated.",
       actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+      orchestratorModel,
       mode: "openrouter",
     } satisfies ConductResponse);
   } catch (err) {
