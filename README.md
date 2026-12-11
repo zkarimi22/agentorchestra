@@ -1,36 +1,42 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# agentorchestra
 
-## Getting Started
+this is my real agent orchestra project. mit, shout out to strudel homies who built a fire js similar music language. do whatever you want with this.
 
-First, run the development server:
+## what it is
+
+every ai startup has a musical name (orchestra, conductor, composer, symphony...) and literally none of them actually make music. so this is a nextjs app connected to [strudel](https://codeberg.org/uzu/strudel) where you conduct a lineup of ai models live with your webcam and voice.
+
+- tap the wave icon above your webcam to duck the audio and tell the orchestra what to do
+- say things like `"at 45, sonnet 5.5 solo"`, `"okay luna solo at 120"`, `"all back on at 160"`, or `"add mistral on piano"`
+- everything syncs to the second-based time clock in the top right corner
+
+## setup
+
+1. clone & install:
+
+```bash
+git clone https://github.com/zkarimi22/agentorchestra.git
+cd agentorchestra
+npm install
+```
+
+2. copy `.env.example` to `.env.local` and drop in your keys:
+
+```bash
+cp .env.example .env.local
+```
+
+- `OPENROUTER_API_KEY` — from [openrouter.ai/keys](https://openrouter.ai/keys) so each ai model can actually conduct and write live strudel js patterns (timing commands like solo/mute/all back on still work locally without a key)
+- `BRANDFETCH_API_KEY` — from [brandfetch](https://developers.brandfetch.com) for pulling the ai model company logos
+
+3. run it:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+open `http://localhost:3000` (use https or localhost so your browser allows webcam + mic).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## license
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+mit — do whatever you want with this. strudel packages (`@strudel/web`, `@strudel/soundfonts`) are agpl-3.0, shout out to the strudel crew.
