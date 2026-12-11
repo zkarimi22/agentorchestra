@@ -21,7 +21,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { DEFAULT_BPM, MusicianAgent, ScheduledEvent } from "@/lib/orchestra";
+import {
+  DEFAULT_BPM,
+  MusicianAgent,
+  ScheduledEvent,
+  VIBE_CHIPS,
+} from "@/lib/orchestra";
 import { strudelEngine } from "@/lib/strudelEngine";
 import type { ConductAction } from "@/app/api/conduct/route";
 import { MusicianCard } from "./MusicianCard";
@@ -307,6 +312,12 @@ export function OrchestraStage({
             domain: action.newAgent.domain,
             openRouterModel: action.newAgent.openRouterModel,
             instrument: action.newAgent.instrument.toUpperCase(),
+            role: action.newAgent.role ?? "lead",
+            register: action.newAgent.register ?? "octave 4-5",
+            pairsBestWith: action.newAgent.pairsBestWith ?? [
+              "TRIANGLE",
+              "DRUMS",
+            ],
             description:
               action.newAgent.description ||
               `Live-added ${action.newAgent.instrument} musician`,
@@ -356,6 +367,9 @@ export function OrchestraStage({
               domain: ev.newAgent.domain,
               openRouterModel: ev.newAgent.openRouterModel,
               instrument: ev.newAgent.instrument,
+              role: ev.newAgent.role,
+              register: ev.newAgent.register,
+              pairsBestWith: ev.newAgent.pairsBestWith,
               description: ev.newAgent.description,
               strudelCode: ev.newAgent.strudelCode,
               accentColor: ev.newAgent.accentColor,
@@ -429,6 +443,12 @@ export function OrchestraStage({
                 ? {
                     id: `pending-${Date.now()}`,
                     ...action.newAgent,
+                    role: action.newAgent.role ?? "lead",
+                    register: action.newAgent.register ?? "octave 4-5",
+                    pairsBestWith: action.newAgent.pairsBestWith ?? [
+                      "TRIANGLE",
+                      "DRUMS",
+                    ],
                     active: true,
                     muted: false,
                     solo: false,
@@ -1076,6 +1096,27 @@ export function OrchestraStage({
                     : conductorMessage}
             </p>
           )}
+        </div>
+
+        {/* MOBILE-FRIENDLY ONE-TAP VIBE CHIPS */}
+        <div
+          aria-label="Quick Vibe Cues"
+          className="relative z-20 mt-2.5 w-full max-w-xl flex items-center justify-start sm:justify-center gap-1.5 overflow-x-auto pb-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {VIBE_CHIPS.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              disabled={isProcessingCue}
+              onClick={() => {
+                void strudelEngine.unlockAudio();
+                void submitConductorInstruction(chip.prompt);
+              }}
+              className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] sm:text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-white/[0.1] hover:border-amber-300/40 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+            >
+              {chip.label}
+            </button>
+          ))}
         </div>
 
         {/* UPCOMING SCHEDULED CUES STRIP */}

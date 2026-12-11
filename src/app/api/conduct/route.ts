@@ -3,9 +3,14 @@ import {
   CONDUCTOR_SHEET,
   DEFAULT_BPM,
   INSTRUMENT_PRESETS,
+  MASTER_KEY,
   MODEL_CATALOG,
+  MOTIF_PLAYBOOK,
+  MotifPreset,
   MusicianAgent,
+  MusicalRole,
   ORCHESTRATOR_MODEL_DEFAULT,
+  keyLockMotifCode,
 } from "@/lib/orchestra";
 
 interface ConductRequest {
@@ -36,6 +41,9 @@ export interface ConductAction {
     domain: string;
     openRouterModel: string;
     instrument: string;
+    role?: MusicalRole;
+    register?: string;
+    pairsBestWith?: string[];
     description: string;
     strudelCode: string;
     accentColor: string;
@@ -64,6 +72,27 @@ function findMusicianInText(
     ].filter((t) => t.length >= 3);
     return tokens.some((tok) => lower.includes(tok));
   });
+}
+
+function findBestPlaybookMotif(text: string): MotifPreset | undefined {
+  const lower = text.toLowerCase();
+  let best: { motif: MotifPreset; score: number } | null = null;
+
+  for (const motif of MOTIF_PLAYBOOK) {
+    let score = 0;
+    if (lower.includes(motif.title.toLowerCase())) score += 5;
+    if (lower.includes(motif.instrument.toLowerCase())) score += 2;
+    for (const mood of motif.moods) {
+      if (lower.includes(mood.toLowerCase())) {
+        score += mood.length > 5 ? 3 : 2;
+      }
+    }
+    if (score >= 3 && (!best || score > best.score)) {
+      best = { motif, score };
+    }
+  }
+
+  return best?.motif;
 }
 
 function extractSecond(text: string, currentSecond: number): number {
@@ -111,7 +140,7 @@ function localFallbackParse(
   }
 
   if (
-    /all\s+back|everyone\s+back|unmute\s+all|all\s+on|full\s+orchestra|bring\s+everyone/i.test(
+    /all\s+back|everyone\s+back|unmute\s+all|all\s+on|full\s+orchestra|bring\s+everyone|full\s+swell/i.test(
       lower
     )
   ) {
@@ -172,6 +201,72 @@ function localFallbackParse(
     };
   }
 
+  // Check curated Motif Playbook (hypnotic arp, piano melody, high sparkle, intense drums, tension strings, sub bass)
+  const matchedMotif = findBestPlaybookMotif(transcript);
+  if (matchedMotif) {
+    const keyLockedCode = keyLockMotifCode(
+      matchedMotif.strudelCode,
+      matchedMotif.nativeKey,
+      MASTER_KEY
+    );
+    const existingSeat = musicians.find(
+      (m) => m.instrument.toUpperCase() === matchedMotif.instrument.toUpperCase()
+    );
+
+    if (existingSeat) {
+      actions.push({
+        type: "update_code",
+        triggerSecond,
+        targetAgentId: existingSeat.id,
+        targetAgentName: existingSeat.modelName,
+        strudelCode: keyLockedCode,
+        description: `${existingSeat.modelName}: ${matchedMotif.title}`,
+      });
+      return {
+        reply: `Switched ${existingSeat.modelName} (${existingSeat.instrument}) to ${matchedMotif.title}, key-locked to C minor.`,
+        actions,
+        orchestratorModel,
+        mode: "local-fallback",
+      };
+    } else {
+      const model =
+        MODEL_CATALOG.find(
+          (m) =>
+            lower.includes(m.provider.toLowerCase()) ||
+            lower.includes(m.modelName.toLowerCase().split(" ")[0])
+        ) ??
+        MODEL_CATALOG.find(
+          (m) => m.modelName === matchedMotif.preferredModelName
+        ) ??
+        MODEL_CATALOG[MODEL_CATALOG.length - 2];
+
+      actions.push({
+        type: "add_agent",
+        triggerSecond,
+        newAgent: {
+          modelName: model.modelName,
+          provider: model.provider,
+          domain: model.domain,
+          openRouterModel: model.openRouterModel,
+          instrument: matchedMotif.instrument,
+          role: matchedMotif.role,
+          register: matchedMotif.role === "air" ? "octave 5-6" : "octave 4-5",
+          pairsBestWith: matchedMotif.pairsBestWith,
+          description: matchedMotif.description,
+          strudelCode: keyLockedCode,
+          accentColor: model.accentColor,
+        },
+        description: `Add ${model.modelName} (${matchedMotif.title})`,
+      });
+      return {
+        reply: `Added ${model.modelName} on ${matchedMotif.instrument} playing ${matchedMotif.title} (key-locked to C minor).`,
+        actions,
+        orchestratorModel,
+        mode: "local-fallback",
+      };
+    }
+  }
+
   if (
     /(?:include|start|bring\s+in|enable|unmute|play|wake|cue|turn\s+on|layer|join)/i.test(
       lower
@@ -215,6 +310,7 @@ function localFallbackParse(
         mode: "local-fallback",
       };
     }
+
     const matchedModel =
       MODEL_CATALOG.find(
         (m) =>
@@ -236,6 +332,9 @@ function localFallbackParse(
         domain: matchedModel.domain,
         openRouterModel: matchedModel.openRouterModel,
         instrument: matchedInstrument.instrument,
+        role: matchedInstrument.role,
+        register: matchedInstrument.register,
+        pairsBestWith: ["DRUMS", "TRIANGLE", "SAWTOOTH"],
         description: matchedInstrument.description,
         strudelCode: matchedInstrument.strudelCode,
         accentColor: matchedModel.accentColor,
@@ -253,7 +352,7 @@ function localFallbackParse(
 
   return {
     reply:
-      "Couldn't match that cue locally. Try 'Luna solo at 45', 'all back on at 60', or 'start drums'.",
+      "Couldn't match that cue locally. Try 'hypnotic arp', 'add piano melody', 'sparkle top', or 'Luna solo at 45'.",
     actions: [],
     orchestratorModel,
     mode: "local-fallback",
@@ -317,19 +416,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Pre-key-lock every playbook motif to C minor so the LLM can pick/remix them with zero clashing notes
+    const keyLockedPlaybook = MOTIF_PLAYBOOK.map((m) => ({
+      id: m.id,
+      title: m.title,
+      instrument: m.instrument,
+      role: m.role,
+      moods: m.moods,
+      description: m.description,
+      pairsBestWith: m.pairsBestWith,
+      preferredModelName: m.preferredModelName,
+      strudelCode: keyLockMotifCode(m.strudelCode, m.nativeKey, MASTER_KEY),
+    }));
+
     const systemPrompt = `You are the Master Orchestrator Agent (${orchestratorModel}) for "Agent Orchestra", a live-conducted AI orchestra running on Strudel.cc.
-Your job is to understand the human conductor's spoken or typed intent, inspect the descriptions of every AI model and its instrument in the orchestra, select the right agent + instrument combo (or add a new one), and return structured conducting actions with valid Strudel JS code locked to the shared conductor's sheet.
+Humans conducting on their phone speak in natural language about vibes, energy, and melodies (never raw note names). Your job is to translate their intent into the best AI model + instrument + vetted Strudel JS motif combo, locked to the shared conductor's sheet.
 
 SHARED CONDUCTOR'S SHEET (ALL MUSICIANS MUST FOLLOW THIS EXACT GRID):
 - Master Tempo: ${bpm} BPM (silent global clock via setcpm(${bpm}/4))
 - Time Signature: ${CONDUCTOR_SHEET.timeSignature}
-- Key: ${CONDUCTOR_SHEET.key}
+- Master Key: ${CONDUCTOR_SHEET.key}
 - Phrase Length: ${CONDUCTOR_SHEET.phraseLength}
 - Chord Progression: ${CONDUCTOR_SHEET.chordProgression}
 - Grid Rules:
   1. ${CONDUCTOR_SHEET.gridRules[0]}
   2. ${CONDUCTOR_SHEET.gridRules[1]}
   3. ${CONDUCTOR_SHEET.gridRules[2]}
+  4. ${CONDUCTOR_SHEET.gridRules[3]}
+
+CURATED MOTIF PLAYBOOK (PRE-TESTED, ALREADY KEY-LOCKED TO C MINOR — STRONGLY PREFER PICKING OR REMIXING THESE):
+${JSON.stringify(keyLockedPlaybook, null, 2)}
 
 Current orchestra timeclock: ${currentSecond} seconds.
 
@@ -340,6 +456,9 @@ ${JSON.stringify(
     modelName: m.modelName,
     provider: m.provider,
     instrument: m.instrument,
+    role: m.role,
+    register: m.register,
+    pairsBestWith: m.pairsBestWith,
     description: m.description,
     active: m.active,
     muted: m.muted,
@@ -355,7 +474,7 @@ ${JSON.stringify(MODEL_CATALOG, null, 2)}
 
 Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
 {
-  "reply": "Short, charismatic 1-sentence confirmation naming which model + instrument you routed to",
+  "reply": "Short, charismatic 1-sentence confirmation naming which model + instrument + motif you routed to",
   "actions": [
     {
       "type": "solo" | "all_on" | "mute" | "unmute" | "activate" | "update_code" | "add_agent" | "set_bpm",
@@ -369,28 +488,28 @@ Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
         "provider": "string",
         "domain": "company domain for Brandfetch e.g. mistral.ai",
         "openRouterModel": "openrouter slug",
-        "instrument": "UPPERCASE SHORT LABEL e.g. PIANO, BASS, HARP, FLUTE",
+        "instrument": "UPPERCASE SHORT LABEL e.g. PIANO, SPARKLE, BASS, HARP",
+        "role": "pulse" | "foundation" | "motion" | "lead" | "air",
+        "register": "e.g. octave 4-5",
+        "pairsBestWith": ["TRIANGLE", "DRUMS"],
         "description": "1-sentence musical role description",
         "strudelCode": "valid single Strudel JS expression",
         "accentColor": "#hex"
       },
-      "description": "short badge text e.g. 'Sonnet 5.5 SOLO @ 320s'"
+      "description": "short badge text e.g. 'Gemini: Hypnotic Arp'"
     }
   ]
 }
 
 ORCHESTRATION & STRUDEL RULES:
 - CRITICAL — DO NOT SOLO BY DEFAULT: NEVER use action type "solo" unless the user EXPLICITLY asks for a solo (e.g. says "solo", "only", "by itself", "just <name>", or "everyone else quiet").
-- When the user says "include <instrument>", "add <instrument>", "bring in <instrument>", "turn on <instrument>", "layer in <instrument>", or "start <instrument>":
-  - If a musician with that instrument or model is ALREADY on stage (just inactive or muted), emit action type "activate" (NOT "solo"!) so it joins the existing playing instruments in the track list.
-  - If no musician on stage has that instrument/model yet, emit action type "add_agent" (NOT "solo"!) so a new musician joins the orchestra alongside the currently playing tracks.
-- Use each musician's description and instrument to match intent even when the user doesn't name the model directly (e.g. "bring in the melody" -> Sonnet 5.5 SAWTOOTH, "include drums" -> GPT-6 Luna DRUMS, "add warm pads" -> Gemini 3 Pro TRIANGLE).
-- Use valid Strudel JS functions: note("..."), s("..."), .sound("sawtooth"|"triangle"|"sine"|"square"|"gm_violin"|"gm_viola"|"gm_cello"|"gm_string_ensemble_2"|"gm_acoustic_grand_piano"|"gm_orchestral_harp"|"gm_flute"|"gm_trumpet"|"gm_french_horn"), .slow(n), .fast(n), .lpf(n), .room(n), .delay(n), .gain(n).
-- For drums use s("bd ~ sd ~ hh*4").gain(0.9).room(0.4).
-- NEVER wrap individual strudelCode in stack(...) or .play() — the engine stacks them automatically.
-- Keep harmony compatible with C minor (c, d, eb, f, g, ab, bb) unless asked otherwise.
-- For immediate actions, set triggerSecond to ${currentSecond}. For timed cues like "at 320", set triggerSecond to 320.
-- If the user asks for multiple cues in one breath (e.g. "Luna solo at 45 and all back on at 60"), emit multiple items in "actions".`;
+- PLAYBOOK FIRST: Whenever the user asks for a hypnotic electronic arpeggio, emotional piano melody, high sparkling texture, intense/half-time drums, tension strings, or sub bass, use the EXACT key-locked strudelCode from CURATED MOTIF PLAYBOOK (or gently tweak its .lpf/.room/.delay/.gain to match their requested vibe).
+  - If an existing musician on stage already plays that instrument (e.g. Gemini 3 Pro on TRIANGLE for hypnotic arp, GPT-6 Luna on DRUMS for intense drums, Grok 4 on VIOLA for tension strings), emit "update_code" on that musician!
+  - If no musician on stage plays that instrument yet (e.g. PIANO, SPARKLE, BASS), emit "add_agent" using the motif's preferredModelName (unless the user asked for a specific AI model)!
+- When the user simply says "include <instrument>", "bring in <instrument>", or "start <instrument>" and that musician is already on stage, emit "activate" (NOT "solo"!) so it joins the existing playing tracks.
+- Valid Strudel sounds: "sawtooth", "triangle", "sine", "square", "gm_piano", "gm_violin", "gm_viola", "gm_cello", "gm_string_ensemble_2", "gm_orchestral_harp", "gm_flute", "gm_trumpet", and drum samples via s("bd ~ sd ~ hh").
+- NEVER wrap individual strudelCode in stack(...) or .play(), and NEVER include setcpm/setcps inside individual layers.
+- For immediate actions, set triggerSecond to ${currentSecond}. For timed cues like "at 320", set triggerSecond to 320.`;
 
     const orRes = await callOpenRouterOrchestrator(
       openRouterKey,
