@@ -3,11 +3,27 @@
 import { MusicianAgent, buildStackCode } from "./orchestra";
 import type { StrudelRepl } from "@strudel/webaudio";
 
+type CoreMod = typeof import("@strudel/core");
+type MiniMod = typeof import("@strudel/mini");
+type TonalMod = typeof import("@strudel/tonal");
+type TranspilerMod = typeof import("@strudel/transpiler");
 type WebAudioMod = typeof import("@strudel/webaudio");
+type SoundfontsMod = typeof import("@strudel/soundfonts");
+
+interface LoadedModules {
+  core: CoreMod;
+  mini: MiniMod;
+  tonal: TonalMod;
+  transpilerMod: TranspilerMod;
+  webaudio: WebAudioMod;
+  soundfonts: SoundfontsMod;
+}
 
 class StrudelOrchestraEngine {
+  private mods: LoadedModules | null = null;
+  private preloadPromise: Promise<LoadedModules> | null = null;
   private repl: StrudelRepl | null = null;
-  private webaudio: WebAudioMod | null = null;
+  private audioCtx: AudioContext | null = null;
   private initPromise: Promise<void> | null = null;
   private samplesPromise: Promise<void> | null = null;
   private audioUnlocked = false;
@@ -15,22 +31,36 @@ class StrudelOrchestraEngine {
   private lastEvaluatedCode: string | null = null;
   private lastEvalError: string | null = null;
 
+  /**
+   * Preload JS modules without touching AudioContext yet
+   * (AudioContext should be constructed on user gesture so it starts unlocked).
+   */
+  preload(): Promise<LoadedModules> {
+    if (this.mods) return Promise.resolve(this.mods);
+    if (this.preloadPromise) return this.preloadPromise;
+
+    this.preloadPromise = Promise.all([
+      import("@strudel/core"),
+      import("@strudel/mini"),
+      import("@strudel/tonal"),
+      import("@strudel/transpiler"),
+      import("@strudel/webaudio"),
+      import("@strudel/soundfonts"),
+    ]).then(([core, mini, tonal, transpilerMod, webaudio, soundfonts]) => {
+      this.mods = { core, mini, tonal, transpilerMod, webaudio, soundfonts };
+      return this.mods;
+    });
+
+    return this.preloadPromise;
+  }
+
   async init(): Promise<void> {
-    if (this.ready) return;
+    if (this.ready && this.audioCtx && this.audioCtx.state !== "closed") return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      const [core, mini, tonal, transpilerMod, webaudio, soundfonts] =
-        await Promise.all([
-          import("@strudel/core"),
-          import("@strudel/mini"),
-          import("@strudel/tonal"),
-          import("@strudel/transpiler"),
-          import("@strudel/webaudio"),
-          import("@strudel/soundfonts"),
-        ]);
-
-      this.webaudio = webaudio;
+      const { core, mini, tonal, transpilerMod, webaudio, soundfonts } =
+        await this.preload();
 
       // Enable mini-notation strings ("c4 eb4 g4")
       mini.miniAllStrings();
@@ -45,11 +75,25 @@ class StrudelOrchestraEngine {
         soundfonts
       );
 
-      // Register built-in WebAudio synths (sawtooth, triangle, sine, square) immediately
+      // Register built-in WebAudio synths (sawtooth, triangle, sine, square)
       await webaudio.registerSynthSounds();
 
-      // Create the WebAudio REPL (webaudioRepl wires onSchedule: webaudioOutput automatically)
+      // IMPORTANT WORKAROUND for @strudel/webaudio@1.4.0 + superdough bug:
+      // webaudioRepl() without an explicit audioContext calls getAudioContext()
+      // and then passes that SAME instance to setAudioContext(), which closes
+      // the previous AudioContext (itself!) leaving ctx.state === "closed".
+      // Passing a fresh AudioContext directly prevents self-closing!
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      const freshCtx = new AudioCtxCtor();
+      this.audioCtx = freshCtx;
+
       const repl = webaudio.webaudioRepl({
+        audioContext: freshCtx,
+        getTime: () =>
+          (this.audioCtx ?? webaudio.getAudioContext()).currentTime,
         transpiler: transpilerMod.transpiler,
         onEvalError: (err: unknown) => {
           console.error("[Strudel eval error]", err);
@@ -65,7 +109,7 @@ class StrudelOrchestraEngine {
       this.ready = true;
 
       // Load General MIDI soundfonts (gm_viola, gm_violin, gm_string_ensemble_2)
-      // and Dirt drum samples (bd, sd) in the background on the SAME superdough instance
+      // and Dirt drum samples (bd, sd) on the SAME superdough instance
       this.samplesPromise = Promise.allSettled([
         soundfonts.registerSoundfonts(),
         webaudio.samples("github:tidalcycles/dirt-samples"),
@@ -76,36 +120,48 @@ class StrudelOrchestraEngine {
   }
 
   /**
-   * Must be called inside a user gesture (click/tap) so superdough's
-   * AudioContext & AudioWorklets unlock cleanly across Chrome/Safari/iOS.
+   * Call inside a user click/tap gesture so AudioContext & superdough worklets
+   * unlock cleanly across Chrome, Safari, and mobile browsers.
    */
   async unlockAudio(): Promise<AudioContextState | "uninitialized"> {
     await this.init();
+    const webaudio = this.mods?.webaudio;
+    if (!webaudio) return "uninitialized";
+
     try {
-      const ctx = this.webaudio?.getAudioContext();
-      if (ctx && ctx.state === "suspended") {
+      let ctx = this.audioCtx ?? webaudio.getAudioContext();
+      if (ctx.state === "closed") {
+        // Recover if context was somehow closed
+        const AudioCtxCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        ctx = new AudioCtxCtor();
+        this.audioCtx = ctx;
+        webaudio.setAudioContext(ctx);
+        this.audioUnlocked = false;
+      }
+
+      if (ctx.state === "suspended") {
         await ctx.resume();
       }
-      if (!this.audioUnlocked && this.webaudio?.initAudio) {
-        await this.webaudio.initAudio();
+      if (!this.audioUnlocked) {
+        await webaudio.initAudio();
         this.audioUnlocked = true;
       }
-      const afterCtx = this.webaudio?.getAudioContext();
-      if (afterCtx) {
-        if (afterCtx.state === "suspended") {
-          await afterCtx.resume();
-        }
-        return afterCtx.state;
+      if (ctx.state === "suspended") {
+        await ctx.resume();
       }
+      return ctx.state;
     } catch (err) {
       console.error("[Strudel audio unlock error]", err);
+      return this.audioCtx?.state ?? "uninitialized";
     }
-    return "uninitialized";
   }
 
   getAudioState(): AudioContextState | "uninitialized" {
     try {
-      const ctx = this.webaudio?.getAudioContext();
+      const ctx = this.audioCtx ?? this.mods?.webaudio.getAudioContext();
       return ctx ? ctx.state : "uninitialized";
     } catch {
       return "uninitialized";
@@ -135,10 +191,7 @@ class StrudelOrchestraEngine {
     }
 
     // If pattern uses GM soundfonts or drum samples, wait briefly for them to register
-    if (
-      this.samplesPromise &&
-      (/\bgm_/.test(code) || /\bs\(/.test(code))
-    ) {
+    if (this.samplesPromise && (/\bgm_/.test(code) || /\bs\(/.test(code))) {
       await Promise.race([
         this.samplesPromise,
         new Promise((resolve) => setTimeout(resolve, 2500)),

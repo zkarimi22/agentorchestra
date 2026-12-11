@@ -15,9 +15,9 @@ export default function Home() {
     createQuickStartOrchestra()
   );
 
-  // Pre-warm Strudel modules, synths, soundfonts & samples before user clicks Quick Start
+  // Preload Strudel JS modules without constructing AudioContext before user gesture
   useEffect(() => {
-    void strudelEngine.init();
+    void strudelEngine.preload();
   }, []);
 
   if (view === "stage") {

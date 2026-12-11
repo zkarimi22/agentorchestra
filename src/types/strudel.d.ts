@@ -31,6 +31,7 @@ declare module "@strudel/webaudio" {
   }
 
   export function webaudioRepl(options?: {
+    audioContext?: AudioContext;
     onSchedule?: unknown;
     transpiler?: unknown;
     getTime?: () => number;
@@ -41,6 +42,7 @@ declare module "@strudel/webaudio" {
   export function registerSynthSounds(): Promise<void>;
   export function samples(url: string): Promise<unknown>;
   export function getAudioContext(): AudioContext;
+  export function setAudioContext(ctx: AudioContext): AudioContext;
 }
 
 declare module "@strudel/soundfonts" {
