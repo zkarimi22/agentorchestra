@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 
 const clientLogoCache = new Map<string, string | null>();
 const inflightRequests = new Map<string, Promise<string | null>>();
+const loadedImageCache = new Map<string, HTMLImageElement | null>();
+const inflightImages = new Map<string, Promise<HTMLImageElement | null>>();
+
+export function getSameOriginBrandLogoUrl(domain: string): string {
+  return `/api/brandfetch?domain=${encodeURIComponent(domain)}&image=1`;
+}
 
 async function fetchBrandLogo(domain: string): Promise<string | null> {
   if (clientLogoCache.has(domain)) {
@@ -33,6 +39,56 @@ async function fetchBrandLogo(domain: string): Promise<string | null> {
   return promise;
 }
 
+/**
+ * Loads a CORS-safe same-origin HTMLImageElement for drawing onto the
+ * Strategy B recording canvas without tainting it.
+ */
+export function loadBrandLogoImage(
+  domain: string
+): Promise<HTMLImageElement | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (loadedImageCache.has(domain)) {
+    return Promise.resolve(loadedImageCache.get(domain) ?? null);
+  }
+
+  const existing = inflightImages.get(domain);
+  if (existing) return existing;
+
+  const promise = fetchBrandLogo(domain).then(
+    (url) =>
+      new Promise<HTMLImageElement | null>((resolve) => {
+        if (!url) {
+          loadedImageCache.set(domain, null);
+          inflightImages.delete(domain);
+          resolve(null);
+          return;
+        }
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          loadedImageCache.set(domain, img);
+          inflightImages.delete(domain);
+          resolve(img);
+        };
+        img.onerror = () => {
+          loadedImageCache.set(domain, null);
+          inflightImages.delete(domain);
+          resolve(null);
+        };
+        img.src = url;
+      })
+  );
+
+  inflightImages.set(domain, promise);
+  return promise;
+}
+
+export function getCachedBrandLogoImage(
+  domain: string
+): HTMLImageElement | null {
+  return loadedImageCache.get(domain) ?? null;
+}
+
 interface BrandLogoProps {
   domain: string;
   provider: string;
@@ -57,11 +113,13 @@ export function BrandLogo({
 
     if (clientLogoCache.has(domain)) {
       setLogoUrl(clientLogoCache.get(domain) ?? null);
+      void loadBrandLogoImage(domain);
       return;
     }
 
     fetchBrandLogo(domain).then((url) => {
       if (active) setLogoUrl(url);
+      if (url) void loadBrandLogoImage(domain);
     });
 
     return () => {
@@ -75,6 +133,7 @@ export function BrandLogo({
       <img
         src={logoUrl}
         alt={`${provider} logo`}
+        crossOrigin="anonymous"
         onError={() => setFailed(true)}
         className={`${className} object-contain select-none pointer-events-none drop-shadow-[0_2px_10px_rgba(255,255,255,0.08)]`}
       />

@@ -30,6 +30,49 @@ class StrudelOrchestraEngine {
   private ready = false;
   private lastEvaluatedCode: string | null = null;
   private lastEvalError: string | null = null;
+  private audioContextListeners = new Set<(ctx: AudioContext) => void>();
+
+  onAudioContextChange(listener: (ctx: AudioContext) => void): () => void {
+    this.audioContextListeners.add(listener);
+    return () => {
+      this.audioContextListeners.delete(listener);
+    };
+  }
+
+  private notifyAudioContextChange(ctx: AudioContext): void {
+    this.audioContextListeners.forEach((fn) => {
+      try {
+        fn(ctx);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  getAudioContext(): AudioContext | null {
+    try {
+      const ctx = this.audioCtx ?? this.mods?.webaudio.getAudioContext();
+      return ctx ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Returns superdough's master destinationGain node (all Strudel synths,
+   * soundfonts, reverb, delay, and samples flow through this single node).
+   * Tapping it in parallel preserves normal speaker output with zero duplication.
+   */
+  getAppMasterGainNode(): GainNode | null {
+    if (!this.mods?.webaudio?.getSuperdoughAudioController) return null;
+    if (!this.audioCtx || this.audioCtx.state === "closed") return null;
+    try {
+      const controller = this.mods.webaudio.getSuperdoughAudioController();
+      return controller?.output?.destinationGain ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Preload JS modules without touching AudioContext yet
@@ -107,6 +150,7 @@ class StrudelOrchestraEngine {
 
       this.repl = repl;
       this.ready = true;
+      this.notifyAudioContextChange(freshCtx);
 
       // Load General MIDI soundfonts (gm_viola, gm_violin, gm_string_ensemble_2)
       // and Dirt drum samples (bd, sd) on the SAME superdough instance
@@ -140,6 +184,7 @@ class StrudelOrchestraEngine {
         this.audioCtx = ctx;
         webaudio.setAudioContext(ctx);
         this.audioUnlocked = false;
+        this.notifyAudioContextChange(ctx);
       }
 
       if (ctx.state === "suspended") {

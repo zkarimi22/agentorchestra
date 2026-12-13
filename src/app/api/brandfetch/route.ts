@@ -24,6 +24,11 @@ const logoCache = new Map<
   { src: string | null; name?: string; fetchedAt: number }
 >();
 
+const imageBytesCache = new Map<
+  string,
+  { body: ArrayBuffer; contentType: string; fetchedAt: number }
+>();
+
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 function pickBestLogoUrl(logos: BrandfetchLogo[] | undefined): string | null {
@@ -60,8 +65,50 @@ function pickBestLogoUrl(logos: BrandfetchLogo[] | undefined): string | null {
   return null;
 }
 
+async function resolveBrandLogo(
+  domain: string
+): Promise<{ src: string | null; name?: string; warning?: string; status?: number }> {
+  const cached = logoCache.get(domain);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return { src: cached.src, name: cached.name };
+  }
+
+  const apiKey = process.env.BRANDFETCH_API_KEY;
+  if (!apiKey) {
+    return { src: null, warning: "BRANDFETCH_API_KEY not configured" };
+  }
+
+  const res = await fetch(
+    `https://api.brandfetch.io/v2/brands/${encodeURIComponent(domain)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      next: { revalidate: 43200 },
+    }
+  );
+
+  if (!res.ok) {
+    return { src: null, status: res.status };
+  }
+
+  const data = (await res.json()) as BrandfetchResponse;
+  const logoUrl = pickBestLogoUrl(data.logos);
+
+  logoCache.set(domain, {
+    src: logoUrl,
+    name: data.name,
+    fetchedAt: Date.now(),
+  });
+
+  return { src: logoUrl, name: data.name };
+}
+
 export async function GET(req: NextRequest) {
   const domain = req.nextUrl.searchParams.get("domain")?.trim().toLowerCase();
+  const wantsImage = req.nextUrl.searchParams.get("image") === "1";
+
   if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
     return NextResponse.json(
       { error: "Valid domain query param is required" },
@@ -69,61 +116,62 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const cached = logoCache.get(domain);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return NextResponse.json({
-      domain,
-      logoUrl: cached.src,
-      name: cached.name,
-      cached: true,
-    });
-  }
-
-  const apiKey = process.env.BRANDFETCH_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json({
-      domain,
-      logoUrl: null,
-      warning: "BRANDFETCH_API_KEY not configured",
-    });
-  }
-
   try {
-    const res = await fetch(
-      `https://api.brandfetch.io/v2/brands/${encodeURIComponent(domain)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          Accept: "application/json",
-        },
-        next: { revalidate: 43200 },
-      }
-    );
+    const resolved = await resolveBrandLogo(domain);
 
-    if (!res.ok) {
-      return NextResponse.json({
-        domain,
-        logoUrl: null,
-        status: res.status,
+    if (wantsImage) {
+      if (!resolved.src) {
+        return new NextResponse(null, { status: 404 });
+      }
+
+      const cachedImg = imageBytesCache.get(domain);
+      if (cachedImg && Date.now() - cachedImg.fetchedAt < CACHE_TTL_MS) {
+        return new NextResponse(cachedImg.body, {
+          status: 200,
+          headers: {
+            "Content-Type": cachedImg.contentType,
+            "Cache-Control": "public, max-age=43200, immutable",
+          },
+        });
+      }
+
+      const imgRes = await fetch(resolved.src);
+      if (!imgRes.ok) {
+        return new NextResponse(null, { status: 404 });
+      }
+
+      const contentType =
+        imgRes.headers.get("content-type") || "image/svg+xml";
+      const body = await imgRes.arrayBuffer();
+
+      imageBytesCache.set(domain, {
+        body,
+        contentType,
+        fetchedAt: Date.now(),
+      });
+
+      return new NextResponse(body, {
+        status: 200,
+        headers: {
+          "Content-Type": contentType,
+          "Cache-Control": "public, max-age=43200, immutable",
+        },
       });
     }
 
-    const data = (await res.json()) as BrandfetchResponse;
-    const logoUrl = pickBestLogoUrl(data.logos);
-
-    logoCache.set(domain, {
-      src: logoUrl,
-      name: data.name,
-      fetchedAt: Date.now(),
-    });
-
     return NextResponse.json({
       domain,
-      logoUrl,
-      name: data.name,
+      logoUrl: resolved.src ? `/api/brandfetch?domain=${encodeURIComponent(domain)}&image=1` : null,
+      cdnUrl: resolved.src,
+      name: resolved.name,
+      warning: resolved.warning,
+      status: resolved.status,
     });
   } catch (err) {
     console.error("Brandfetch error:", err);
+    if (wantsImage) {
+      return new NextResponse(null, { status: 502 });
+    }
     return NextResponse.json({
       domain,
       logoUrl: null,

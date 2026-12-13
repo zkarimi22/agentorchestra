@@ -43,8 +43,17 @@ declare module "@strudel/webaudio" {
   export function initAudio(): Promise<void>;
   export function registerSynthSounds(): Promise<void>;
   export function samples(url: string): Promise<unknown>;
+  export interface SuperdoughAudioController {
+    audioContext?: AudioContext;
+    output?: {
+      destinationGain?: GainNode | null;
+      channelMerger?: ChannelMergerNode | null;
+    };
+  }
+
   export function getAudioContext(): AudioContext;
   export function setAudioContext(ctx: AudioContext): AudioContext;
+  export function getSuperdoughAudioController(): SuperdoughAudioController;
 }
 
 declare module "@strudel/soundfonts" {

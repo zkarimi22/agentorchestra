@@ -29,7 +29,10 @@ import {
 } from "@/lib/orchestra";
 import { strudelEngine } from "@/lib/strudelEngine";
 import type { ConductAction } from "@/app/api/conduct/route";
+import type { AudioLevels } from "@/lib/recording/audioPipeline";
+import type { StageRenderSnapshot } from "@/lib/recording/stageCanvasRenderer";
 import { MusicianCard } from "./MusicianCard";
+import { RecordingControls } from "./RecordingControls";
 
 interface OrchestraStageProps {
   initialMusicians: MusicianAgent[];
@@ -720,6 +723,84 @@ export function OrchestraStage({
     [musicians, inspectedAgentId]
   );
 
+  // Live snapshot ref for Strategy B (iPhone-compatible) 30 FPS canvas renderer — zero extra re-renders
+  const liveLevelsRef = useRef<AudioLevels>({ mic: 0, app: 0, external: 0 });
+  const stageSnapshotRef = useRef<StageRenderSnapshot>({
+    musicians,
+    isPlaying,
+    seconds,
+    bpm,
+    activeBeat,
+    micLockedOn,
+    micExplicitlyMuted,
+    isActivelySpeaking,
+    isProcessingCue,
+    isDucked,
+    interimTranscript,
+    conductorMessage,
+    upcomingSchedule,
+    camState,
+    videoElement: null,
+    inspectedAgent,
+    draftCode,
+    appLevel: 0,
+    micLevel: 0,
+  });
+
+  useEffect(() => {
+    stageSnapshotRef.current = {
+      musicians,
+      isPlaying,
+      seconds,
+      bpm,
+      activeBeat,
+      micLockedOn,
+      micExplicitlyMuted,
+      isActivelySpeaking,
+      isProcessingCue,
+      isDucked,
+      interimTranscript,
+      conductorMessage,
+      upcomingSchedule,
+      camState,
+      videoElement: videoRef.current,
+      inspectedAgent,
+      draftCode,
+      appLevel: liveLevelsRef.current.app,
+      micLevel: liveLevelsRef.current.mic,
+    };
+  }, [
+    musicians,
+    isPlaying,
+    seconds,
+    bpm,
+    activeBeat,
+    micLockedOn,
+    micExplicitlyMuted,
+    isActivelySpeaking,
+    isProcessingCue,
+    isDucked,
+    interimTranscript,
+    conductorMessage,
+    upcomingSchedule,
+    camState,
+    inspectedAgent,
+    draftCode,
+  ]);
+
+  const getStageSnapshot = useCallback((): StageRenderSnapshot => {
+    return {
+      ...stageSnapshotRef.current,
+      videoElement: videoRef.current,
+      appLevel: liveLevelsRef.current.app,
+      micLevel: liveLevelsRef.current.mic,
+    };
+  }, []);
+
+  const handleRecordingLevels = useCallback((levels: AudioLevels) => {
+    liveLevelsRef.current = levels;
+  }, []);
+
   const openInspectModal = (m: MusicianAgent) => {
     setInspectedAgentId(m.id);
     setDraftCode(m.strudelCode);
@@ -826,6 +907,12 @@ export function OrchestraStage({
             <Sparkles className="w-3 h-3 text-amber-300" />
             <span>All In</span>
           </button>
+
+          <RecordingControls
+            getStageSnapshot={getStageSnapshot}
+            onAudioLevelsChange={handleRecordingLevels}
+            onStatusMessage={setConductorMessage}
+          />
         </div>
 
         {/* TOP-RIGHT: SILENT MASTER BPM + TIME CLOCK (seconds format) */}
