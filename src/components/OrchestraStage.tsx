@@ -6,6 +6,7 @@ import {
   Camera,
   CameraOff,
   Clock,
+  KeyRound,
   Keyboard,
   Loader2,
   Lock,
@@ -36,6 +37,8 @@ import { RecordingControls } from "./RecordingControls";
 
 interface OrchestraStageProps {
   initialMusicians: MusicianAgent[];
+  openRouterKey: string;
+  onChangeOpenRouterKey: (key: string) => void;
   onBack: () => void;
 }
 
@@ -68,6 +71,8 @@ interface SpeechRecognitionLike {
 
 export function OrchestraStage({
   initialMusicians,
+  openRouterKey,
+  onChangeOpenRouterKey,
   onBack,
 }: OrchestraStageProps) {
   const [musicians, setMusicians] = useState<MusicianAgent[]>(initialMusicians);
@@ -109,9 +114,15 @@ export function OrchestraStage({
     at: 0,
   });
 
-  // Inspect / edit single musician Strudel code modal
+  // Inspect / edit single musician Strudel code modal & browser API key modal
   const [inspectedAgentId, setInspectedAgentId] = useState<string | null>(null);
   const [draftCode, setDraftCode] = useState("");
+  const [showKeyModal, setShowKeyModal] = useState(false);
+
+  const openRouterKeyRef = useRef(openRouterKey);
+  useEffect(() => {
+    openRouterKeyRef.current = openRouterKey;
+  }, [openRouterKey]);
 
   // Duck volume dynamically while speaking (or typing a cue), so locked-ON mic doesn't permanently quiet the music
   const isDucked =
@@ -403,9 +414,17 @@ export function OrchestraStage({
       setConductorMessage(`"${cleaned}" — orchestrating...`);
 
       try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        const userKey = openRouterKeyRef.current.trim();
+        if (userKey) {
+          headers["x-openrouter-key"] = userKey;
+        }
+
         const res = await fetch("/api/conduct", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             transcript: cleaned,
             currentSecond: secondsRef.current,
@@ -913,6 +932,26 @@ export function OrchestraStage({
             onAudioLevelsChange={handleRecordingLevels}
             onStatusMessage={setConductorMessage}
           />
+
+          <button
+            type="button"
+            onClick={() => setShowKeyModal(true)}
+            title={
+              openRouterKey.trim()
+                ? "OpenRouter key active (stored only in your browser)"
+                : "Add your OpenRouter API key (stored only in your browser)"
+            }
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] transition-colors cursor-pointer ${
+              openRouterKey.trim()
+                ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/20"
+                : "border-amber-300/35 bg-amber-300/10 text-amber-200 hover:bg-amber-300/20"
+            }`}
+          >
+            <KeyRound className="w-3 h-3" />
+            <span className="hidden md:inline">
+              {openRouterKey.trim() ? "API Key" : "Add Key"}
+            </span>
+          </button>
         </div>
 
         {/* TOP-RIGHT: SILENT MASTER BPM + TIME CLOCK (seconds format) */}
@@ -1308,6 +1347,76 @@ export function OrchestraStage({
           Try: “Luna solo at {seconds + 15}” or “all back on at {seconds + 30}”
         </span>
       </footer>
+
+      {/* BROWSER-ONLY OPENROUTER API KEY MODAL */}
+      {showKeyModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowKeyModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-white/15 bg-zinc-950 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-amber-300" />
+                <h3 className="font-oswald text-lg uppercase tracking-wide text-white">
+                  Your OpenRouter API Key
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowKeyModal(false)}
+                className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              type="password"
+              value={openRouterKey}
+              onChange={(e) => onChangeOpenRouterKey(e.target.value)}
+              placeholder="sk-or-v1-..."
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full rounded-2xl border border-white/12 bg-zinc-900 px-3.5 py-2.5 font-mono text-xs sm:text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-300/60"
+            />
+
+            <p className="mt-2.5 text-[11px] text-zinc-400 leading-relaxed">
+              Never saved on our servers — stored strictly in your own browser
+              and sent directly to OpenRouter when you conduct. Open-source on{" "}
+              <a
+                href="https://github.com/zkarimi22/agentorchestra"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-zinc-200 underline underline-offset-2 hover:text-white"
+              >
+                GitHub
+              </a>
+              .
+            </p>
+
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => onChangeOpenRouterKey("")}
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+              >
+                Clear Key
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowKeyModal(false)}
+                className="rounded-xl bg-zinc-100 text-zinc-950 px-4 py-2 text-xs font-semibold hover:bg-white cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* STRUDEL CODE INSPECTOR MODAL */}
       {inspectedAgent && (

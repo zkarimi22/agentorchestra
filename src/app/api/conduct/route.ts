@@ -404,16 +404,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+    // Strictly BYOK: ONLY use the user's own OpenRouter key sent from their browser.
+    // Never fall back to a server-side OPENROUTER_API_KEY, and never log or persist the key.
+    const openRouterKey = req.headers.get("x-openrouter-key")?.trim();
     if (!openRouterKey) {
-      return NextResponse.json(
-        localFallbackParse(
-          transcript,
-          currentSecond,
-          musicians,
-          orchestratorModel
-        )
+      const fallback = localFallbackParse(
+        transcript,
+        currentSecond,
+        musicians,
+        orchestratorModel
       );
+      return NextResponse.json({
+        ...fallback,
+        reply:
+          fallback.actions.length > 0
+            ? fallback.reply
+            : "Add your OpenRouter API key (stored only in your browser) to unlock full AI conducting.",
+      });
     }
 
     // Pre-key-lock every playbook motif to C minor so the LLM can pick/remix them with zero clashing notes
